@@ -125,7 +125,8 @@ namespace PhanTrang
     }
 
     /// <summary>
-    /// The sheets Phấn Trắng writes on: one for the screen itself (ink over a slide) and the numbered board pages.
+    /// The sheets Phấn Trắng writes on: one for the screen itself (ink over a slide), the numbered board pages, and
+    /// while the screen is zoomed in, a still picture of it (<see cref="Frozen"/>, never one of the pages).
     /// Board is "none" while writing on the screen, otherwise the kind of board shown.
     /// </summary>
     public sealed class SheetBook
@@ -133,12 +134,38 @@ namespace PhanTrang
         readonly Sheet screen = new Sheet();
         readonly List<Sheet> pages = new List<Sheet> { new Sheet() };
         int at;
+        FrozenSheet frozen;
 
         public string Board = "none";
 
         public bool OnBoard { get { return Board != "none"; } }
-        public Sheet Current { get { return OnBoard ? pages[at] : screen; } }
+        public Sheet Current { get { return frozen != null ? frozen : OnBoard ? pages[at] : screen; } }
         public Sheet Screen { get { return screen; } }
+        /// <summary>The still picture of the screen being zoomed (null while the live screen or the board is shown).</summary>
+        public FrozenSheet Frozen { get { return frozen; } }
+        /// <summary>What is shown can be zoomed: a board page or the frozen screen.</summary>
+        public bool Zoomable { get { return OnBoard || frozen != null; } }
+
+        /// <summary>
+        /// Shows 'shot' (the screen, canvas-sized) in place of the screen sheet; the ink already on the screen is
+        /// carried onto it, so it looks exactly as before. The screen sheet itself is left as it is.
+        /// </summary>
+        public void Freeze(Bitmap shot)
+        {
+            Unfreeze();
+            frozen = new FrozenSheet(shot);
+            frozen.Marks.AddRange(screen.Marks);
+            frozen.Caret = screen.Caret;
+        }
+
+        /// <summary>Back to the live screen: the picture and whatever was written on it are thrown away. True if it was frozen.</summary>
+        public bool Unfreeze()
+        {
+            if (frozen == null) return false;
+            frozen.Dispose();
+            frozen = null;
+            return true;
+        }
         public IList<Sheet> Pages { get { return pages.AsReadOnly(); } }
         public string PageBoard { get { return pages[at].Board; } }
         public string PageLabel { get { return (at + 1) + " / " + pages.Count; } }
@@ -149,6 +176,7 @@ namespace PhanTrang
 
         public void Show(string board)
         {
+            Unfreeze();
             Board = string.IsNullOrEmpty(board) ? "none" : board;
             if (OnBoard) pages[at].Board = Board;
         }
@@ -188,6 +216,7 @@ namespace PhanTrang
 
         public void Load(IList<Sheet> sheets, string fallbackBoard)
         {
+            Unfreeze();
             pages.Clear();
             pages.AddRange(sheets);
             if (pages.Count == 0) pages.Add(new Sheet());
@@ -449,7 +478,7 @@ namespace PhanTrang
         /// <summary>Faint ruled lines across the sheet while typing (the teacher can switch them off).</summary>
         public bool TypeLines = true;
 
-        /// <summary>How the board page is looked at (zoom and pan). The screen sheet is always shown at 100 %.</summary>
+        /// <summary>How the board page (or the frozen screen) is looked at: zoom and pan. The live screen sheet is always shown at 100 %.</summary>
         public readonly View View = new View();
         int seenView = -1;
 
@@ -457,8 +486,10 @@ namespace PhanTrang
 
         // ---- page & screen coordinates ----
 
-        /// <summary>The current sheet is shown through <see cref="View"/> (a board page); otherwise page = screen.</summary>
-        bool Viewed { get { return Book.OnBoard && !View.IsIdentity; } }
+        /// <summary>The current sheet is shown through <see cref="View"/> (a board page, the frozen screen); otherwise page = screen.</summary>
+        bool Viewed { get { return Book.Zoomable && !View.IsIdentity; } }
+        /// <summary>Ink on the live screen fades after <see cref="FadeAfter"/>; on a board page or the frozen screen it stays.</summary>
+        bool ScreenFades { get { return FadeAfter > 0 && !Book.Zoomable; } }
         /// <summary>How many screen pixels one page unit takes right now.</summary>
         public float PageZoom { get { return Viewed ? View.Zoom : 1; } }
         public PointF ToPage(PointF screen) { return Viewed ? View.ToPage(screen) : screen; }
@@ -484,6 +515,7 @@ namespace PhanTrang
         {
             w = Math.Max(1, w); h = Math.Max(1, h);
             if (w == W && h == H) return;
+            Thaw();   // a picture of the old screen never goes onto another one
             if (keepPages && W > 1 && H > 1) { Settle(); Book.Refit(W, H, w, h); }
             W = w; H = h;
             View.SetSize(w, h);
@@ -517,7 +549,7 @@ namespace PhanTrang
             {
                 double now = Clock.Now;
                 if (Look.Moving(now)) return true;
-                bool fades = FadeAfter > 0 && !Book.OnBoard;
+                bool fades = ScreenFades;
                 return Current.Marks.Any(m => (m.Finished && (fades || m.Temporary)) || m.Animating(now));
             }
         }
@@ -527,11 +559,46 @@ namespace PhanTrang
         /// <summary>Puts down whatever is in the teacher's hand before switching sheet.</summary>
         void Settle() { EndAll(); Pictures.Choose(null); StopTyping(); }
 
-        public void SetBoard(string kind) { Settle(); Book.Show(kind); repaintAll = true; }
+        public void SetBoard(string kind) { Settle(); if (Book.Frozen != null) View.Reset(); Book.Show(kind); DropGround(); repaintAll = true; }
         public void NextPage() { Settle(); Book.Next(); repaintAll = true; }
         public void PrevPage() { Settle(); Book.Prev(); repaintAll = true; }
 
-        public void LoadPages(IList<Sheet> sheets, string fallbackBoard) { Settle(); Book.Load(sheets, fallbackBoard); repaintAll = true; }
+        public void LoadPages(IList<Sheet> sheets, string fallbackBoard) { Settle(); Thaw(); Book.Load(sheets, fallbackBoard); repaintAll = true; }
+
+        // ---- the frozen screen ----
+
+        /// <summary>
+        /// Shows a still picture of the screen (taken by the caller; fitted to the canvas if its size differs) instead
+        /// of the live one, at 100 %, with the screen's ink on it. Whatever is in hand is put down first.
+        /// </summary>
+        public void Freeze(Bitmap shot)
+        {
+            Settle();
+            bool fits = shot.Width == W && shot.Height == H && shot.PixelFormat == System.Drawing.Imaging.PixelFormat.Format32bppPArgb;
+            var fit = fits ? shot : ScreenCapture.Opaque(shot, W, H);
+            if (!fits) shot.Dispose();
+            Book.Freeze(fit);
+            View.Reset();
+            DropGround();
+            repaintAll = true;
+        }
+
+        /// <summary>Back to the live screen; the picture and the marks made on it are gone. True if it was frozen.</summary>
+        public bool Unfreeze()
+        {
+            if (Book.Frozen == null) return false;
+            Settle();
+            return Thaw();
+        }
+
+        bool Thaw()
+        {
+            if (!Book.Unfreeze()) return false;
+            View.Reset();
+            DropGround();
+            repaintAll = true;
+            return true;
+        }
 
         /// <summary>The board pages, with any line in progress finished first (for saving).</summary>
         public IList<Sheet> BoardPages { get { EndAll(); return Book.Pages; } }
@@ -553,6 +620,47 @@ namespace PhanTrang
                 paperKey = key;
             }
             return paper;
+        }
+
+        Bitmap still;
+        string stillKey;
+
+        /// <summary>The frozen screen as shown now: the picture itself at 100 % (pixel for pixel), else the part in view, enlarged.</summary>
+        Bitmap FrozenGround()
+        {
+            var f = Book.Frozen;
+            if (f == null || f.Backdrop == null) return null;
+            if (!Viewed) return f.Backdrop;
+            string key = W + "|" + H + "|" + View.Zoom.ToString("R") + "|" + View.PanX.ToString("R") + "|" + View.PanY.ToString("R");
+            if (still == null || stillKey != key)
+            {
+                if (still == null || still.Width != W || still.Height != H)
+                {
+                    if (still != null) still.Dispose();
+                    still = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                }
+                var seen = View.ToPage(new RectangleF(0, 0, W, H));
+                using (var g = Graphics.FromImage(still))
+                using (var ia = new System.Drawing.Imaging.ImageAttributes())
+                {
+                    ia.SetWrapMode(WrapMode.TileFlipXY);   // the edges are not blended with transparency
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.InterpolationMode = InterpolationMode.Bilinear;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.DrawImage(f.Backdrop, new Rectangle(0, 0, W, H), seen.X, seen.Y, seen.Width, seen.Height, GraphicsUnit.Pixel, ia);
+                }
+                stillKey = key;
+            }
+            return still;
+        }
+
+        /// <summary>Forgets the enlarged picture of the frozen screen; without a frozen screen its memory goes back at once.</summary>
+        void DropGround()
+        {
+            stillKey = null;
+            if (Book.Frozen != null || still == null) return;
+            still.Dispose();
+            still = null;
         }
 
         // ---- ink ----
@@ -654,6 +762,7 @@ namespace PhanTrang
         public void ClearScreen()
         {
             pen = null; shape = null; wiped = null;
+            Thaw();
             foreach (var m in Book.Screen.Marks) Touch(m.Bounds);
             Book.Screen.Clear();
             StopTyping();
@@ -769,7 +878,7 @@ namespace PhanTrang
         {
             const double FadeLength = 0.6;
             var marks = Current.Marks;
-            bool screenFades = FadeAfter > 0 && !Book.OnBoard;
+            bool screenFades = ScreenFades;
             for (int i = marks.Count - 1; i >= 0; i--)
             {
                 var m = marks[i];
@@ -820,7 +929,7 @@ namespace PhanTrang
         /// <summary>Repaints 'area': the board (or the given backdrop, or transparency), then marks, typing, pictures and the pointer.</summary>
         public void Paint(Graphics g, Rectangle area, Bitmap backdrop = null)
         {
-            var ground = PaperBitmap() ?? backdrop;
+            var ground = PaperBitmap() ?? FrozenGround() ?? backdrop;
             g.SetClip(area);
             g.CompositingMode = CompositingMode.SourceCopy;
             if (ground != null)

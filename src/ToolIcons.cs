@@ -235,6 +235,14 @@ namespace PhanTrang
                         g.DrawLine(pen, P(6.5f, 9.5f), P(12.5f, 9.5f));
                         if (kind == "zoomin") g.DrawLine(pen, P(9.5f, 6.5f), P(9.5f, 12.5f));
                         break;
+                    case "zoomexit":
+                        // «Thoát phóng»: the magnifying glass with × in the lens
+                        g.DrawEllipse(pen, r.Left + 3 * u, r.Top + 3 * u, 13 * u, 13 * u);
+                        g.DrawLine(pen, P(14.5f, 14.5f), P(20.5f, 20.5f));
+                        g.DrawLine(pen, P(7, 7), P(12, 12));
+                        g.DrawLine(pen, P(12, 7), P(7, 12));
+                        break;
+
                     case "hand":
                         // «Kéo trang»: an open hand, four fingers and a thumb
                         foreach (var f in new[] { new[] { 7f, 9f }, new[] { 10.5f, 5f }, new[] { 14f, 5.5f }, new[] { 17.5f, 8.5f } })

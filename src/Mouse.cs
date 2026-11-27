@@ -41,6 +41,8 @@ namespace PhanTrang
         public volatile bool WheelZooms;
         /// <summary>The page is zoomed in: the plain wheel (also Shift + wheel and the sideways wheel) moves it instead.</summary>
         public volatile bool WheelPans;
+        /// <summary>The screen is frozen (a still picture covers it): the bypass key no longer lets presses or the wheel through to what is hidden below.</summary>
+        public volatile bool NoBypass;
         public Action<GateEvent> Report;
         volatile RECT[] area = { new RECT() };   // a one-item array, so the hook thread always reads a whole RECT
 
@@ -177,7 +179,7 @@ namespace PhanTrang
                 // off the board's monitor the mouse is the ordinary Windows mouse
                 if (Capturing && !injected && BoardScreen.Owns(CaptureArea, pt.X, pt.Y))
                 {
-                    bool bypass = BypassHeld;
+                    bool bypass = !NoBypass && BypassHeld;
                     if (!bypass && !InHole(pt))
                     {
                         owner[button] = 1;
@@ -206,7 +208,7 @@ namespace PhanTrang
         /// </summary>
         bool Wheel(bool sideways, int delta, POINT pt)
         {
-            if (!Capturing || delta == 0 || !BoardScreen.Owns(CaptureArea, pt.X, pt.Y) || InHole(pt) || BypassHeld) return false;
+            if (!Capturing || delta == 0 || !BoardScreen.Owns(CaptureArea, pt.X, pt.Y) || InHole(pt) || (!NoBypass && BypassHeld)) return false;
             bool ctrl = Held(Win32.Vk.Ctrl), shift = Held(Win32.Vk.Shift);
             if (!(ctrl ? WheelZooms && !sideways : WheelPans)) return false;
             var r = Report;
@@ -270,8 +272,23 @@ namespace PhanTrang
             return v.Version != before;
         }
 
-        bool ZoomBy(int notches, PointF at)
+        /// <summary>
+        /// Adds a wheel turn to what is left over and returns the whole notches it now makes (0 while drawing: the
+        /// turn is dropped). <see cref="Wheel"/> uses it; the screen asks first, so it is frozen only on a whole notch.
+        /// </summary>
+        public int Gather(int delta)
         {
+            if (Busy != null && Busy()) { rest = 0; return 0; }
+            rest += delta;
+            int notches = rest / Notch;
+            rest -= notches * Notch;
+            return notches;
+        }
+
+        /// <summary>Zooms by whole notches (presses of + / −) around 'at', a screen point. True when the view changed.</summary>
+        public bool ZoomBy(int notches, PointF at)
+        {
+            if (notches == 0) return false;
             var v = V;
             if (v == null) return false;
             float want = After(v.Zoom, notches);
@@ -282,12 +299,8 @@ namespace PhanTrang
         /// <summary>Ctrl + wheel at 'at' (a screen point): zooms by whole notches, the point under the mouse stays put. True when the view changed.</summary>
         public bool Wheel(int delta, PointF at)
         {
-            if (Busy != null && Busy()) { rest = 0; return false; }
-            rest += delta;
-            int notches = rest / Notch;
-            if (notches == 0) return false;
-            rest -= notches * Notch;
-            return ZoomBy(notches, at);
+            return ZoomBy(Gather(delta), at);
+
         }
 
         public bool In(PointF centre) { return ZoomBy(1, centre); }

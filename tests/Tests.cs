@@ -1764,6 +1764,162 @@ static class T
             Eq(0, t.Current.Marks.Count, "Vẽ tạm đã mờ hết");
         });
 
+        // ---- the frozen screen (YC-012) ----
+        // a made-up picture of the screen: 8 x 8 blocks of different colours, opaque
+        Func<int, int, Bitmap> fakeShot = (w, h) =>
+        {
+            var b = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) b.SetPixel(x, y, Color.FromArgb(255, (x / 8 * 23) % 256, (y / 8 * 41) % 256, 90));
+            return b;
+        };
+        Func<Stage> screenStage = () => { var sc = new Stage(); sc.RefH = 90; sc.Resize(160, 90); sc.Look.Hidden = true; return sc; };
+        Run("phóng màn hình: trang đứng hình là tấm riêng; nét cũ mang theo; thoát thì bỏ ảnh và nét, không vào bài/tự lưu/xuất", () =>
+        {
+            var sc = screenStage();
+            sc.SetBoard("green"); sc.BeginStroke(new PointF(10, 10), false); sc.ExtendStroke(new PointF(60, 10)); sc.EndAll(); sc.SetBoard("none");
+            sc.BeginStroke(new PointF(20, 80), false); sc.ExtendStroke(new PointF(70, 80)); sc.EndAll();
+            var onScreen = sc.Book.Screen.Marks.Single();
+            var shot = fakeShot(160, 90);
+            sc.Freeze(shot);
+            var frozen = sc.Book.Frozen;
+            Check(frozen != null && ReferenceEquals(frozen, sc.Current), "đang vẽ trên trang đứng hình");
+            Check(sc.Book.Zoomable && !sc.Book.OnBoard, "zoom được, không phải bảng");
+            Check(ReferenceEquals(shot, frozen.Backdrop), "ảnh đúng cỡ giữ nguyên");
+            Check(frozen.Marks.Contains(onScreen), "nét đã viết trên màn hình hiện trên ảnh");
+            Eq(1, sc.Book.Pages.Count, "trang bài không thêm"); Check(!sc.Book.Pages.Contains(frozen), "không nằm trong trang bài");
+            Check(!sc.CanUndo, "lịch sử của trang đứng hình bắt đầu trống");
+            sc.View.ZoomAt(PointF.Empty, 2);
+            sc.BeginStroke(sc.ToPage(new PointF(40, 40)), false); sc.ExtendStroke(sc.ToPage(new PointF(100, 40))); sc.EndAll();
+            var drawn = (PenMark)frozen.Marks.Last();
+            Near(20, drawn.Pts[0].X, 1e-3, "nét ở toạ độ ảnh"); Near(sc.InkWidth / 2, drawn.Width, 1e-5, "nét mới giữ cỡ màn hình (InkWidth / z)");
+            sc.AddStamp("sao", sc.ToPage(new PointF(120, 60)));
+            // saving, auto-saving and exporting see only the lesson's pages
+            string d = Path.Combine(Tmp, "dung-hinh"); Directory.CreateDirectory(d);
+            Eq(1, Lesson.ExportImages(Path.Combine(d, "bai.png"), sc.BoardPages, 160, 90, sc.Board), "xuất ảnh: một trang");
+            Lesson.Save(Path.Combine(d, "bai.phantrang"), sc.BoardPages, 160, 90, sc.Board);
+            var back = Lesson.Load(Path.Combine(d, "bai.phantrang"), 160, 90);
+            Eq(1, back.Count, "tệp lưu: một trang"); Eq(1, back[0].Marks.Count, "tệp lưu: chỉ nét của bảng");
+            Check(sc.Book.Pages.All(p => !p.Marks.Contains(drawn)), "nét trên ảnh không vào bài");
+            // out: the live screen at 100 %, the picture's memory back, its marks gone
+            Check(sc.Unfreeze(), "thoát phóng");
+            Check(sc.Book.Frozen == null && ReferenceEquals(sc.Current, sc.Book.Screen), "về lớp màn hình");
+            Check(sc.View.IsIdentity && sc.PageZoom == 1 && sc.NewMarkScale == 1, "về 100%");
+            Throws<ArgumentException>(() => { var gone = shot.Width; }, "ảnh chụp đã giải phóng");
+            Eq(1, sc.Book.Screen.Marks.Count, "nét trên màn hình như trước"); Check(!sc.Book.Screen.Marks.Contains(drawn), "nét vẽ lúc phóng bị bỏ");
+            Check(!sc.Unfreeze(), "thoát lần nữa: không có gì");
+            using (var b = paint(sc)) Eq(0, (int)pixel(b, 150, 5).A, "màn hình thật: lớp vẽ lại trong suốt");
+        });
+        Run("phóng màn hình: 100% trùng từng điểm ảnh; zoom 2 phóng đúng chỗ; nét dính vào ảnh khi kéo", () =>
+        {
+            var sc = screenStage();
+            using (var want = fakeShot(160, 90))
+            {
+                sc.Freeze(fakeShot(160, 90));
+                using (var got = paint(sc)) Check(same(want, got), "100%: khung hình giống hệt ảnh chụp");
+                sc.View.ZoomAt(PointF.Empty, 2); sc.View.PanBy(-40, -20);
+                using (var got = paint(sc))
+                {
+                    foreach (var p in new[] { new Point(52, 36), new Point(30, 12), new Point(90, 50), new Point(21, 44) })
+                    {
+                        var s = sc.ToScreen(new PointF(p.X, p.Y));
+                        Eq(want.GetPixel(p.X, p.Y), got.GetPixel((int)s.X, (int)s.Y), "điểm ảnh " + p + " ở zoom 2");
+                    }
+                    Check(got.GetPixel(0, 0).A == 255 && got.GetPixel(159, 89).A == 255, "mép không trong suốt");
+                }
+                sc.BeginStroke(sc.ToPage(new PointF(60, 50)), false); sc.ExtendStroke(sc.ToPage(new PointF(120, 50))); sc.EndAll();
+                foreach (var m in sc.Current.Marks) { m.Start = -1000; m.Done = -1000; }
+                var pen = (PenMark)sc.Current.Marks.Single();
+                var under = pen.Pts[0];   // the picture point under the start of the line
+                sc.View.PanBy(30, 10);
+                var s0 = sc.ToScreen(under);
+                Near(90, s0.X, 1e-3, "kéo: nét đi theo ảnh x"); Near(60, s0.Y, 1e-3, "y");
+                using (var got = paint(sc))
+                {
+                    var c = got.GetPixel((int)s0.X + 10, (int)s0.Y);
+                    var ink = sc.Ink;
+                    Check(Math.Abs(c.R - ink.R) + Math.Abs(c.G - ink.G) + Math.Abs(c.B - ink.B) < 60, "nét vẽ ở chỗ mới: " + c);
+                    var q = sc.ToScreen(new PointF(60, 20));
+                    Eq(want.GetPixel(60, 20), got.GetPixel((int)q.X, (int)q.Y), "ảnh cũng dời đúng chừng ấy");
+                }
+            }
+        });
+        Run("phóng màn hình: ảnh khác cỡ được co vừa; mở bảng, đổi màn hình, mở bài, tắt app thì tự thoát; nét không mờ dần", () =>
+        {
+            var sc = screenStage();
+            sc.Freeze(fakeShot(320, 180));
+            Eq(160, sc.Book.Frozen.Backdrop.Width, "co vừa rộng"); Eq(90, sc.Book.Frozen.Backdrop.Height, "cao");
+            sc.FadeAfter = 1;
+            sc.BeginStroke(new PointF(10, 10), false); sc.ExtendStroke(new PointF(50, 10)); sc.EndAll();
+            foreach (var m in sc.Current.Marks) { m.Start = -1000; m.Done = -1000; }
+            sc.Frame(5, 5, 0.016, Clock.Now);
+            Eq(1, sc.Current.Marks.Count, "trên ảnh nét không tự mờ như trên màn hình");
+            sc.View.ZoomAt(new PointF(80, 45), 3);
+            sc.SetBoard("green");
+            Check(sc.Book.Frozen == null && sc.Book.OnBoard && sc.View.IsIdentity, "mở bảng: thoát phóng, bảng ở 100%");
+            Eq(0, sc.Current.Marks.Count, "bảng không nhận nét của ảnh");
+            sc.SetBoard("none");
+            sc.Freeze(fakeShot(160, 90)); sc.Resize(200, 100, true);
+            Check(sc.Book.Frozen == null, "đổi cỡ màn hình: thoát");
+            sc.Freeze(fakeShot(200, 100)); sc.LoadPages(new List<Sheet> { new Sheet() }, "green");
+            Check(sc.Book.Frozen == null, "mở bài: thoát");
+            sc.SetBoard("none"); sc.Freeze(fakeShot(200, 100)); sc.ClearScreen();
+            Check(sc.Book.Frozen == null, "tắt app (xoá lớp màn hình): thoát");
+        });
+        Run("nút zoom ngoài bảng (Gọn và Đầy đủ): + là «Phóng màn hình»; đứng hình có tay kéo và «Thoát phóng»; thu gọn thì không", () =>
+        {
+            Func<bool, float, bool, BarState> screenBar = (full, zm, frozen) => { var s = bar(false, "draw"); s.Zoomable = true; s.Zoom = zm; s.Frozen = frozen; s.Full = full; return s; };
+            foreach (var full in new[] { false, true })
+            {
+                var row = BarLayout.Bar(screenBar(full, 1, false));
+                var ids = buttonIds(row);
+                Eq("board zoom:out zoom:reset zoom:in", string.Join(" ", ids.Skip(ids.IndexOf("board")).Take(4)), "ngay sau nút Bảng" + (full ? " (Đầy đủ)" : ""));
+                var plus = row.First(b => b.Id == "zoom:in");
+                Eq("Phóng màn hình", plus.Label, "nhãn +"); Eq("Chụp lại màn hình đang chiếu để phóng to và khoanh vẽ", plus.Tip, "tip +"); Check(!plus.Off, "+ bật");
+                Check(row.First(b => b.Id == "zoom:out").Off, "− tắt ở màn hình thật");
+                Check(!ids.Contains("tool:pan") && !ids.Contains("zoom:exit"), "chưa phóng: không tay kéo, không Thoát phóng");
+                row = BarLayout.Bar(screenBar(full, 2, true));
+                ids = buttonIds(row);
+                Check(ids.Contains("tool:pan") && ids.Contains("zoom:exit"), "đứng hình: tay kéo + Thoát phóng");
+                Eq("Thoát phóng", row.First(b => b.Id == "zoom:exit").Label, "nhãn");
+                Eq("100% · bấm để thoát phóng", row.First(b => b.Id == "zoom:reset").Tip, "% = thoát");
+                Eq("Phóng to", row.First(b => b.Id == "zoom:in").Label, "đứng hình: + phóng tiếp");
+                Check(row.Where(b => b.Id != null && (b.Id.StartsWith("zoom:") || b.Id == "tool:pan")).All(b => b.Group == BarLayout.ZoomGroup), "cùng nhóm zoom");
+            }
+            var collapsed = screenBar(false, 2, true); collapsed.Collapsed = true;
+            Check(!buttonIds(BarLayout.Bar(collapsed)).Any(id => id.StartsWith("zoom:")), "thu gọn: không có");
+            // the compact bar on the screen keeps its tools, and with the zoom group it still fits like on the board
+            Func<List<ToolButton>, int> tools = r => counted(r) - r.Count(b => b.Group == BarLayout.ZoomGroup);
+            Check(tools(BarLayout.Bar(screenBar(false, 2, true))) <= 12, "không thêm nút công cụ");
+            var wide = screenBar(false, 2.5f, true); wide.Tool = "vanish"; wide.Pen = "vanish";
+            int w = Toolbar.NaturalWidth(BarLayout.Bar(wide), true);
+            Check(w <= 1440 - 24, "vừa màn 1440 px: " + w);
+            Check((1280 - 24) / (double)w >= 0.88, "màn 1280 px: thu nhỏ không quá 12%: " + w);
+        });
+        Run("đứng hình: phím bấm xuyên (Alt) không cho chuột, lăn xuống chỗ bị che; Ctrl+lăn: chỉ phóng khi đủ một nấc", () =>
+        {
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, WheelZooms = true, BypassProbe = () => true, KeyProbe = vk => vk == Win32.Vk.Ctrl, Report = e => seen.Add(e) };
+            Check(!gate.Decide(Win32.Wm.LButtonDown, false, new POINT(10, 10)), "chưa đứng hình: Alt cho bấm xuyên");
+            gate.Decide(Win32.Wm.LButtonUp, false, new POINT(10, 10));
+            Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(10, 10), 120u << 16), "chưa đứng hình: giữ Alt thì lăn đi xuống");
+            gate.NoBypass = true;
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(10, 10)), "đứng hình: Alt không cho xuyên, phấn nhận");
+            Eq(GateKind.Down, seen.Last().Kind, "báo nhấn");
+            Check(gate.Decide(Win32.Wm.LButtonUp, false, new POINT(10, 10)), "buông");
+            Check(gate.Decide(ClickGate.WmMouseWheel, false, new POINT(10, 10), 120u << 16), "đứng hình: Ctrl+lăn vẫn của Phấn Trắng khi giữ Alt");
+            // the live screen asks for whole notches first, so a touchpad's small turn freezes nothing
+            var v = new View(); v.SetSize(160, 90);
+            var z = new ZoomControl(() => v);
+            Eq(0, z.Gather(40), "1/3 nấc"); Eq(0, z.Gather(40), "2/3 nấc"); Eq(1, z.Gather(40), "đủ một nấc");
+            Eq(0, z.Gather(-30), "lùi nhỏ"); Eq(-1, z.Gather(-90), "đủ một nấc lùi");
+            bool busy = true; z.Busy = () => busy;
+            Eq(0, z.Gather(240), "đang vẽ: bỏ qua");
+            busy = false;
+            Check(z.ZoomBy(1, new PointF(80, 45)), "phóng một nấc"); Near(1.25, v.Zoom, 1e-6, "×1,25");
+            Check(!z.ZoomBy(0, new PointF(80, 45)), "không nấc: không đổi");
+        });
+
+
 
         // ---- toolbar on its own monitor (YC-003) ----
         Func<int, int, int, int, double, ScreenInfo> mon = (l, t, r, b, sc) => new ScreenInfo { Bounds = new RECT(l, t, r, b), Work = new RECT(l, t, r, b - 40), Scale = sc };

@@ -43,7 +43,7 @@ namespace PhanTrang
         int lastX = int.MinValue, lastY;
         int movePosted, gateRestarts;
         double lastGateLog = -1000;
-        RECT[] shellZones = new RECT[0];
+        RECT[] shellZones = new RECT[0], ownZones = new RECT[0];
         RECT work;
         double screenScale = 1;
 
@@ -164,6 +164,7 @@ namespace PhanTrang
                     if (Stage.Pictures.Placing) { Stage.Pictures.Cancel(); UpdateInput(); Frame(); }
                     else if (Stage.Pictures.Chosen != null) { Stage.Pictures.Choose(null); Refresh(); }
                     else if (toolbar.ChoicesOpen) toolbar.CloseChoices();
+                    else if (Stage.Book.Frozen != null) ExitFreeze();   // a frozen screen first goes back to the live one
                     else TurnOff();
                     break;
             }
@@ -171,15 +172,18 @@ namespace PhanTrang
 
         /// <summary>
         /// Who gets the mouse and keys right now. Clicks are captured while on, unless in Chuột mode (except to put
-        /// down a picture) or while a menu or dialog is open. Esc and Ctrl+Z/Y are ours only while clicks are.
+        /// down a picture, and on the frozen screen, which hides what is below) or while a menu or dialog is open.
+        /// Esc and Ctrl+Z/Y are ours only while clicks are.
         /// </summary>
         void UpdateInput()
         {
-            bool capture = on && !menuOpen && !dialogOpen && (!MouseMode || Stage.Pictures.Placing);
+            bool frozen = Stage.Book.Frozen != null;
+            bool capture = on && !menuOpen && !dialogOpen && (!MouseMode || Stage.Pictures.Placing || frozen);
             gate.Capturing = capture;
-            // the wheel is ours only over a board page (Ctrl + wheel), and the plain wheel only while it is zoomed in
-            gate.WheelZooms = capture && Stage.Book.OnBoard;
-            gate.WheelPans = capture && Stage.Book.OnBoard && zoom.Zoomed;
+            gate.NoBypass = frozen;
+            // Ctrl + wheel zooms the board page, or freezes the screen and zooms it; the plain wheel only moves what is zoomed in
+            gate.WheelZooms = capture;
+            gate.WheelPans = capture && Stage.Book.Zoomable && zoom.Zoomed;
             bool typingFocused = typePanel != null && typePanel.Visible;
             BindEscape(capture && !typingFocused);
             BindEdit(capture && !MouseMode && !(typingFocused && typePanel.ContainsFocus));
@@ -285,6 +289,7 @@ namespace PhanTrang
             BindEdit(false);
             leftHeld = rightHeld = false;
             Stage.EndAll();
+            Stage.Unfreeze();
             Stage.ClearScreen();
             Stage.SetBoard("none");
             layer.Hide();
@@ -338,12 +343,66 @@ namespace PhanTrang
         /// <summary>Another page, a new lesson, the board switched off: back to 100 %.</summary>
         void FollowPage()
         {
-            if (zoom.Follow(on && Stage.Book.OnBoard ? Stage.Current : null)) Zoomed();
+            if (zoom.Follow(on && Stage.Book.Zoomable ? Stage.Current : null)) Zoomed();
+        }
+
+        /// <summary>
+        /// Takes a still picture of the board's monitor and shows it in place of the live screen (the zoom then works
+        /// on it like on a board page). Our own windows are hidden for the moment of the picture. True when frozen.
+        /// </summary>
+        bool FreezeScreen()
+        {
+            if (Stage.Book.Frozen != null) return true;
+            if (!on || Stage.Book.OnBoard || leftHeld) return false;
+            Stage.EndAll();
+            var m = layer.Monitor;
+            Bitmap shot = null;
+            layer.Hide();
+            toolbar.Hide();
+            try
+            {
+                ScreenCapture.Settle();
+                shot = ScreenCapture.Grab(m);
+                if (shot != null) Stage.Freeze(shot);
+            }
+            catch (Exception e)
+            {
+                Log.Write("chụp màn hình để phóng không được: " + e.Message);
+                if (shot != null && Stage.Book.Frozen == null) shot.Dispose();
+            }
+            finally
+            {
+                layer.Show();
+                toolbar.Show();
+                showBarUntil = Math.Max(showBarUntil, Now + 1.5);
+            }
+            if (Stage.Book.Frozen == null) return false;
+            Usage.Count("zoom.screen");
+            FollowPage();
+            if (MouseMode) SetTool("pan");   // nothing to click through to on a picture: the mouse moves it instead
+            RefreshTyping();
+            UpdateInput();
+            toolbar.Coach(new[] { new[] { "Màn hình", "đang đứng hình" }, new[] { "Esc", "để quay lại" } });
+            return true;
+        }
+
+        /// <summary>The frozen screen goes (with everything drawn on it) and the live screen is back, at 100 %.</summary>
+        void ExitFreeze(bool repaint = true)
+        {
+            if (!Stage.Unfreeze()) return;
+            FollowPage();
+            if (Settings.Tool == "pan") SetTool(toolBeforePan ?? "pointer");
+            RefreshTyping();
+            UpdateInput();
+            lastMoved = Now;
+            if (repaint) Refresh(); else toolbar.Rebuild();
         }
 
         /// <summary>After any change of zoom: the hand goes away at 100 %, a half-typed line takes its new size, the bar its new %.</summary>
         void Zoomed()
         {
+            // the frozen screen lasts only while zoomed in: back at 100 % (−, %, the wheel) the live screen returns
+            if (Stage.Book.Frozen != null && !zoom.Zoomed) { ExitFreeze(); return; }
             if (Settings.Tool == "pan" && !zoom.Zoomed) SetTool(toolBeforePan ?? "pointer");
             RefreshTyping();
             toolbar.Rebuild();
@@ -353,7 +412,7 @@ namespace PhanTrang
         /// <summary>The first three times the page is zoomed in: how to zoom with the wheel and how to come back.</summary>
         void ZoomCoach()
         {
-            if (!zoom.Zoomed || Settings.HintSeen("zoom") >= 3) return;
+            if (!zoom.Zoomed || Stage.Book.Frozen != null || Settings.HintSeen("zoom") >= 3) return;
             Settings.MarkHint("zoom");
             toolbar.Coach(new[] { new[] { "Giữ Ctrl rồi lăn chuột", "để phóng to, thu nhỏ" }, new[] { "Bấm số %", "để về 100%" } });
         }
@@ -361,7 +420,19 @@ namespace PhanTrang
         /// <summary>Ctrl + wheel zooms around the mouse; the plain wheel (Shift: sideways) moves a zoomed-in page.</summary>
         void Wheeled(GateEvent e)
         {
-            if (!on || !Stage.Book.OnBoard) return;
+            if (!on) return;
+            if (!Stage.Book.Zoomable)
+            {
+                // the live screen: a whole notch of Ctrl + wheel up freezes it, then zooms the picture around the mouse
+                if (!e.Ctrl || e.Sideways) return;
+                int notches = zoom.Gather(e.Delta);
+                if (notches <= 0 || !FreezeScreen()) return;
+                if (!zoom.ZoomBy(notches, ToLayer(e.At))) { ExitFreeze(); return; }
+                CountGesture("zoom.wheel");
+                Zoomed();
+                Refresh();
+                return;
+            }
             FollowPage();
             if (e.Ctrl && !e.Sideways)
             {
@@ -378,14 +449,23 @@ namespace PhanTrang
             Frame();
         }
 
-        /// <summary>− · % · + on the bar: around the middle of the screen; the % goes back to 100 %.</summary>
+        /// <summary>
+        /// − · % · + on the bar: around the middle of the screen; the % goes back to 100 %. On the live screen + freezes
+        /// it first; «Thoát phóng» goes back to the live screen.
+        /// </summary>
         void ZoomButton(string arg)
         {
-            if (!on || !Stage.Book.OnBoard) return;
+            if (!on) return;
+            if (arg == "exit") { ExitFreeze(); return; }
+            if (!Stage.Book.Zoomable && !(arg == "in" && FreezeScreen())) return;
             FollowPage();
             var middle = new PointF(Stage.View.W / 2f, Stage.View.H / 2f);
             bool changed = arg == "in" ? zoom.In(middle) : arg == "out" ? zoom.Out(middle) : arg == "reset" && zoom.Reset();
-            if (!changed) return;
+            if (!changed)
+            {
+                if (Stage.Book.Frozen != null && !zoom.Zoomed) ExitFreeze();   // never left frozen at 100 %
+                return;
+            }
             CountGesture("zoom.button");
             if (arg == "in") ZoomCoach();
             Zoomed();
@@ -504,7 +584,7 @@ namespace PhanTrang
                 case "image": if (Stage.Pictures.Dragging) Stage.Pictures.Drag(Stage.ToPage(screen), ShiftDown); break;
                 case "pan":
                     // the page follows the hand (as far as it still covers the screen)
-                    if (Stage.Book.OnBoard && zoom.Pan(screen.X - panAt.X, screen.Y - panAt.Y)) CountGesture("zoom.pan");
+                    if (Stage.Book.Zoomable && zoom.Pan(screen.X - panAt.X, screen.Y - panAt.Y)) CountGesture("zoom.pan");
                     panAt = screen;
                     break;
             }
@@ -512,21 +592,25 @@ namespace PhanTrang
 
         // ---- frames ----
 
-        /// <summary>Shell surfaces (taskbar, menus, flyouts) and our own windows: there the Windows pointer comes back and clicks go through.</summary>
+        /// <summary>
+        /// Shell surfaces (taskbar, menus, flyouts) and our own windows: there the Windows pointer comes back and clicks
+        /// go through. On the frozen screen the shell is hidden under the picture: only our own windows count.
+        /// </summary>
         RECT[] Zones(double now)
         {
             if (now - lastZoneScan > 0.1)
             {
                 lastZoneScan = now;
-                var zones = new List<RECT>(ShellZones.Scan());
+                var own = new List<RECT>();
                 foreach (var f in Floating)
                 {
                     RECT r;
-                    if (f != null && !f.IsDisposed && f.Visible && f.WindowState != FormWindowState.Minimized && Win32.GetWindowRect(f.Handle, out r)) zones.Add(r);
+                    if (f != null && !f.IsDisposed && f.Visible && f.WindowState != FormWindowState.Minimized && Win32.GetWindowRect(f.Handle, out r)) own.Add(r);
                 }
-                shellZones = zones.ToArray();
+                ownZones = own.ToArray();
+                shellZones = ShellZones.Scan().Concat(own).ToArray();
             }
-            return shellZones;
+            return Stage.Book.Frozen != null ? ownZones : shellZones;
         }
 
         /// <summary>
@@ -585,6 +669,8 @@ namespace PhanTrang
             if (!screen.Bounds.SameAs(layer.Monitor))
             {
                 if (leftHeld) { leftHeld = false; Stage.EndAll(); Stage.Look.Held = false; }
+                ExitFreeze(false);   // the picture belongs to the old monitor
+
                 layer.Cover(screen.Bounds);
                 gate.CaptureArea = screen.Bounds;
                 Stage.Look.EraserRadius = Settings.Tool == "eraser" ? Stage.InkWidth * 3.5f : 0;
@@ -603,7 +689,8 @@ namespace PhanTrang
             if (toolbar.Revealed && toolbar.ScreenRects.Any(r => r.Contains(p.X, p.Y))) overZone = true;
 
             bool drawing = Stage.IsDrawing;
-            bool bypass = gate.BypassHeld;
+            bool bypass = gate.BypassHeld && Stage.Book.Frozen == null;
+
             bool wantWindowsPointer = !drawing && ((bypass && !Settings.InteractKeepsPointer) || overZone || offBoard || menuOpen || dialogOpen || MouseMode || Settings.Tool == "image" || Settings.Tool == "pan");
             if (wantWindowsPointer != windowsPointer)
             {
