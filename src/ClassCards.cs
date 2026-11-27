@@ -57,6 +57,58 @@ namespace PhanTrang
             Resize += (s, e) => { if (IsHandleCreated) Ui.RoundWindow(Handle); };
         }
 
+        // ---- the class being taught (Gọi tên, Chia nhóm, Thi đua) ----
+
+        /// <summary>Set by a card that works on the class list: the title strip then shows the class, and a click on it switches class.</summary>
+        protected Func<bool> EditList;
+        bool watching;
+
+        /// <summary>Starts following the class being taught (call at the end of the subclass constructor).</summary>
+        protected void FollowClass(Func<bool> editList)
+        {
+            EditList = editList;
+            if (!watching) { watching = true; ClassBook.Changed += ClassChanged; }
+        }
+
+        void ClassChanged() { if (!IsDisposed) { OnClassChanged(); Invalidate(); } }
+
+        /// <summary>Another class, a renamed class or a new list: the card takes the class's data again.</summary>
+        protected virtual void OnClassChanged() { }
+
+        string ChipText { get { return EditList == null ? null : ClassBook.CurrentName ?? "Chưa có lớp"; } }
+
+        RectangleF ChipRect
+        {
+            get
+            {
+                if (EditList == null) return RectangleF.Empty;
+                float w;
+                using (var f = Fonts.Get("uiSemi", 13 * k)) w = Ui.Measure(ChipText, f).Width + S(36);
+                w = Math.Min(w, Math.Max(S(70), ClientSize.Width * 0.4f));
+                return new RectangleF(BigRect.X - S(8) - w, S(8), w, S(30));
+            }
+        }
+
+        /// <summary>The class chip: its name and a small arrow, on the green strip.</summary>
+        void PaintChip(Graphics g, bool hot)
+        {
+            var r = ChipRect;
+            using (var p = Draw.Round(r, r.Height / 2))
+            using (var b = new SolidBrush(Color.FromArgb(hot ? 70 : 40, 255, 255, 255)))
+                g.FillPath(b, p);
+            using (var f = Fonts.Get("uiSemi", 13 * k))
+                Ui.Text(g, ChipText, f, Theme.Chalk, Rectangle.Round(new RectangleF(r.X + S(12), r.Y, r.Width - S(32), r.Height)), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            float cx = r.Right - S(15), cy = r.Y + r.Height / 2, a = S(4);
+            using (var pen = new Pen(Theme.Chalk, Math.Max(1.4f, 1.6f * k)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                g.DrawLines(pen, new[] { new PointF(cx - a, cy - a / 2), new PointF(cx, cy + a / 2), new PointF(cx + a, cy - a / 2) });
+        }
+
+        void ShowClassMenu()
+        {
+            var r = ChipRect;
+            ClassSwitcher.Show(this, new Point((int)r.Left, (int)r.Bottom + S(2)), k, EditList);
+        }
+
         protected override bool ShowWithoutActivation { get { return true; } }
 
         /// <summary>Keeps redrawing about 30 times a second while <see cref="Tick"/> returns true.</summary>
@@ -103,7 +155,8 @@ namespace PhanTrang
             if (!ClassArt.Icon(g, icon, new Rectangle(S(12), (TitleH - iconSize) / 2, iconSize, iconSize), Theme.Chalk, true))
                 ToolIcons.Draw(g, icon, new Rectangle(S(12), (TitleH - iconSize) / 2, iconSize, iconSize), Theme.Chalk, true);
             using (var f = Fonts.Get("uiBold", 16 * k))
-                Ui.Text(g, title, f, Theme.Chalk, new Rectangle(S(46), 0, ClientSize.Width - S(140), TitleH), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                Ui.Text(g, title, f, Theme.Chalk, new Rectangle(S(46), 0, (EditList != null ? (int)ChipRect.X : ClientSize.Width - S(94)) - S(46) - S(6), TitleH), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            if (EditList != null) PaintChip(g, hover != null && hover.Id == "#class");
             PaintTitleButton(g, BigRect, Big ? "shrink" : "grow", hover != null && hover.Id == "#big");
             PaintTitleButton(g, CloseRect, "close", hover != null && hover.Id == "#close");
 
@@ -156,6 +209,7 @@ namespace PhanTrang
         {
             if (CloseRect.Contains(p)) return new Hit { Id = "#close" };
             if (BigRect.Contains(p)) return new Hit { Id = "#big" };
+            if (EditList != null && ChipRect.Contains(p)) return new Hit { Id = "#class" };
             for (int i = Hits.Count - 1; i >= 0; i--) if (Hits[i].Rect.Contains(p)) return Hits[i];
             return null;
         }
@@ -183,6 +237,7 @@ namespace PhanTrang
             if (e.Button != MouseButtons.Left || h == null || !same || h.Off) return;
             if (h.Id == "#close") { Close(); return; }
             if (h.Id == "#big") { ToggleBig(); return; }
+            if (h.Id == "#class") { ShowClassMenu(); return; }
             Pressed(h.Id);
         }
 
@@ -210,7 +265,7 @@ namespace PhanTrang
                 long lp = m.LParam.ToInt64();
                 var p = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
                 if (p.X >= ClientSize.Width - S(22) && p.Y >= ClientSize.Height - S(22)) m.Result = (IntPtr)HtBottomRight;
-                else if (p.Y < TitleH && !CloseRect.Contains(p) && !BigRect.Contains(p)) m.Result = (IntPtr)HtCaption;
+                else if (p.Y < TitleH && !CloseRect.Contains(p) && !BigRect.Contains(p) && !(EditList != null && ChipRect.Contains(p))) m.Result = (IntPtr)HtCaption;
                 return;
             }
             base.WndProc(ref m);
@@ -219,6 +274,7 @@ namespace PhanTrang
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             ticker.Stop();
+            if (watching) { watching = false; ClassBook.Changed -= ClassChanged; }
             if (Closing2 != null) Closing2(this);
             base.OnFormClosed(e);
         }
@@ -327,10 +383,21 @@ namespace PhanTrang
             this.sounds = sounds;
             this.editList = editList;
             Reload();
+            FollowClass(editList);
         }
 
-        /// <summary>Takes the class list again (after it was edited).</summary>
-        public void Reload() { picker = new NamePicker(ClassRoster.Load()); name = null; reel.Clear(); Invalidate(); }
+        /// <summary>
+        /// Takes the picker of the class being taught (after a switch or an edit). Each class keeps who has been
+        /// called while the app runs; a changed list starts afresh.
+        /// </summary>
+        public void Reload()
+        {
+            var next = ClassBook.Picker();
+            if (next != picker) { picker = next; name = null; reel.Clear(); spinStart = -1; }
+            Invalidate();
+        }
+
+        protected override void OnClassChanged() { Reload(); }
 
         double Spin { get { return spinStart < 0 ? 1 : Math.Min(1, (Now - spinStart) / SpinTime); } }
 
@@ -392,7 +459,18 @@ namespace PhanTrang
         {
             this.editList = editList;
             this.toContest = toContest;
+            LoadGroups();
+            FollowClass(editList);
         }
+
+        /// <summary>The groups the class had last time (kept until «Chia lại» or a new list).</summary>
+        void LoadGroups()
+        {
+            groups = ClassBook.Groups();
+            if (groups.Count >= 2) count = Math.Min(12, groups.Count);
+        }
+
+        protected override void OnClassChanged() { LoadGroups(); }
 
         protected override void LayoutHits(Rectangle body)
         {
@@ -455,10 +533,11 @@ namespace PhanTrang
                     var names = ClassRoster.Load();
                     if (names.Count == 0) { if (!editList()) return; names = ClassRoster.Load(); if (names.Count == 0) return; }
                     groups = Grouping.IntoGroups(names, count, rng);
+                    try { ClassBook.SaveGroups(groups); } catch (Exception ex) { Log.Write("lưu nhóm: " + ex.Message); }
                     shuffledAt = Now;
                     Animate();
                     break;
-                case "list": editList(); groups.Clear(); break;
+                case "list": editList(); break;   // a new list drops the old groups (the class file says so)
                 case "contest": toContest(Enumerable.Range(1, groups.Count).Select(i => "Nhóm " + i).ToList()); break;
             }
             Invalidate();
@@ -474,13 +553,33 @@ namespace PhanTrang
         int highlight = -1;
         double changedAt = -10;
 
-        public ContestCard(double scale, Sounds sounds, IList<string> teams) : base("contest", "Thi đua", scale, new Size(720, 460))
+        public ContestCard(double scale, Sounds sounds, IList<string> teams, Func<bool> editList) : base("contest", "Thi đua", scale, new Size(720, 460))
         {
             this.sounds = sounds;
-            contest = teams != null && teams.Count >= 2 ? new Contest(teams) : Contest.Numbered(Settings.TeamCount, "Tổ");
+            if (teams != null && teams.Count >= 2) UseTeams(teams);
+            else LoadBoard();
+            FollowClass(editList);
         }
 
-        public void UseTeams(IList<string> teams) { contest = new Contest(teams); highlight = -1; Invalidate(); }
+        string classId;
+
+        /// <summary>The board the class being taught had (its points stay until «Làm mới»), or numbered "Tổ" teams.</summary>
+        void LoadBoard()
+        {
+            classId = ClassBook.CurrentId;
+            contest = ClassBook.LoadContest() ?? Contest.Numbered(Settings.TeamCount, "Tổ");
+            highlight = -1;
+        }
+
+        protected override void OnClassChanged() { if (ClassBook.CurrentId != classId) LoadBoard(); }
+
+        void Keep()
+        {
+            try { ClassBook.SaveContest(contest); }
+            catch (Exception ex) { Log.Write("lưu thi đua: " + ex.Message); }
+        }
+
+        public void UseTeams(IList<string> teams) { classId = ClassBook.CurrentId; contest = new Contest(teams); highlight = -1; Keep(); Invalidate(); }
 
         RectangleF Board(Rectangle body)
         {
@@ -503,7 +602,7 @@ namespace PhanTrang
             Add(null, n + " đội", row[1]).Off = true;
             Add("more", "+", row[2], false, n >= Contest.MaxTeams);
             Add("undo", "Hoàn tác", row[3], false, !contest.CanUndo);
-            Add("zero", "Về 0 hết", row[4], false, contest.Scores.All(s => s == 0));
+            Add("zero", "Làm mới", row[4], false, contest.Scores.All(s => s == 0));
         }
 
         protected override void PaintBody(Graphics g, Rectangle body)
@@ -532,6 +631,7 @@ namespace PhanTrang
                     highlight = -1;
                     break;
             }
+            Keep();   // the class keeps its points until «Làm mới»
             Invalidate();
         }
 
@@ -540,14 +640,24 @@ namespace PhanTrang
 
     // ---------------- the class list ----------------
 
-    /// <summary>Type or paste the names (one per line), or read them from a .txt, .csv or Excel file.</summary>
+    /// <summary>
+    /// The teacher's classes, one per name list: pick the class, type or paste its names (one per line), or read
+    /// them from a .txt, .csv or Excel file. «Lưu» keeps the names and makes that class the one being taught.
+    /// </summary>
     sealed class RosterWindow : Form
     {
         readonly TextBox box = new TextBox();
         readonly Label count = new Label();
+        readonly ComboBox classes = new ComboBox();
+        readonly RoundButton rename, remove;
+        readonly float k;
+        List<ClassInfo> list = new List<ClassInfo>();
+        string classId;          // the class whose names are in the box (null: no class yet)
+        bool dirty, filling;
 
         public RosterWindow(float k)
         {
+            this.k = k;
             Text = "Danh sách lớp";
             AutoScaleMode = AutoScaleMode.None;
             Font = Ui.Body(k);
@@ -556,8 +666,24 @@ namespace PhanTrang
             MinimizeBox = MaximizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size((int)(460 * k), (int)(560 * k));
-            int pad = (int)(14 * k);
+            ClientSize = new Size((int)(520 * k), (int)(600 * k));
+            int pad = (int)(14 * k), bh = (int)(40 * k);
+
+            // the class: pick, add, rename, delete
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = (int)(56 * k), Padding = new Padding(pad, (int)(10 * k), pad, 0), FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Theme.Cream };
+            var label = new Label { Text = "Lớp", AutoSize = false, Size = new Size((int)(36 * k), bh), TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Text };
+            classes.DropDownStyle = ComboBoxStyle.DropDownList;
+            classes.Font = Fonts.Get("uiSemi", 15 * k);
+            classes.Width = (int)(150 * k);
+            classes.Margin = new Padding(0, (int)(6 * k), (int)(6 * k), 0);
+            classes.SelectedIndexChanged += (s, e) => Picked();
+            var add = new RoundButton("+ Lớp mới", RoundButton.Kind.Secondary, k) { Height = bh, BackColor = Theme.Cream };
+            rename = new RoundButton("Đổi tên", RoundButton.Kind.Secondary, k) { Height = bh, BackColor = Theme.Cream };
+            remove = new RoundButton("Xoá lớp", RoundButton.Kind.Secondary, k) { Height = bh, BackColor = Theme.Cream };
+            add.Click += (s, e) => AddClass();
+            rename.Click += (s, e) => RenameClass();
+            remove.Click += (s, e) => DeleteClass();
+            top.Controls.AddRange(new Control[] { label, classes, add, rename, remove });
 
             var help = new Label { Text = "Mỗi dòng một tên. Dán từ Excel, Word hay Zalo đều được; số thứ tự tự bỏ đi.\nDanh sách chỉ lưu trên máy này.", AutoSize = false, Dock = DockStyle.Top, Height = (int)(52 * k), Padding = new Padding(pad, (int)(8 * k), pad, 0), ForeColor = Theme.Text };
             box.Multiline = true;
@@ -566,20 +692,15 @@ namespace PhanTrang
             box.WordWrap = false;
             box.Font = Fonts.Get("ui", 16 * k);
             box.Dock = DockStyle.Fill;
-            box.Text = string.Join("\r\n", ClassRoster.Load());
-            box.TextChanged += (s, e) => Count();
+            box.TextChanged += (s, e) => { if (!filling) dirty = true; Count(); };
 
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = (int)(58 * k), Padding = new Padding(pad, (int)(10 * k), pad, 0), FlowDirection = FlowDirection.LeftToRight, BackColor = Theme.Cream };
-            var open = new RoundButton("Mở tệp txt / Excel…", RoundButton.Kind.Secondary, k) { Size = new Size((int)(170 * k), (int)(40 * k)), BackColor = Theme.Cream };
-            var save = new RoundButton("Lưu", RoundButton.Kind.Primary, k) { Size = new Size((int)(90 * k), (int)(40 * k)), BackColor = Theme.Cream };
-            var cancel = new RoundButton("Huỷ", RoundButton.Kind.Secondary, k) { Size = new Size((int)(80 * k), (int)(40 * k)), BackColor = Theme.Cream };
-            count.AutoSize = false; count.Size = new Size((int)(90 * k), (int)(40 * k)); count.TextAlign = ContentAlignment.MiddleLeft; count.ForeColor = Theme.Dim;
+            var open = new RoundButton("Mở tệp txt / Excel…", RoundButton.Kind.Secondary, k) { Size = new Size((int)(170 * k), bh), BackColor = Theme.Cream };
+            var save = new RoundButton("Lưu", RoundButton.Kind.Primary, k) { Size = new Size((int)(90 * k), bh), BackColor = Theme.Cream };
+            var cancel = new RoundButton("Đóng", RoundButton.Kind.Secondary, k) { Size = new Size((int)(80 * k), bh), BackColor = Theme.Cream };
+            count.AutoSize = false; count.Size = new Size((int)(90 * k), bh); count.TextAlign = ContentAlignment.MiddleLeft; count.ForeColor = Theme.Dim;
             open.Click += (s, e) => OpenFile();
-            save.Click += (s, e) =>
-            {
-                try { ClassRoster.Save(Names()); DialogResult = DialogResult.OK; Close(); }
-                catch (Exception ex) { Log.Write("lưu danh sách: " + ex.Message); MessageBox.Show(this, "Không lưu được danh sách.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-            };
+            save.Click += (s, e) => { if (SaveNames()) { DialogResult = DialogResult.OK; Close(); } };
             cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
             bar.Controls.AddRange(new Control[] { open, count, save, cancel });
 
@@ -588,11 +709,98 @@ namespace PhanTrang
             Controls.Add(host);
             Controls.Add(bar);
             Controls.Add(help);
+            Controls.Add(top);
+            FillClasses(ClassBook.CurrentId);
+        }
+
+        /// <summary>Lists the classes and shows the names of 'select'.</summary>
+        void FillClasses(string select)
+        {
+            filling = true;
+            list = ClassBook.List();
+            classes.Items.Clear();
+            foreach (var c in list) classes.Items.Add(c.Name);
+            if (list.Count == 0) classes.Items.Add(ClassBook.FirstName);   // made when the first names are saved
+            int at = Math.Max(0, list.FindIndex(c => c.Id == select));
+            classes.SelectedIndex = at;
+            classId = list.Count == 0 ? null : list[at].Id;
+            box.Text = string.Join("\r\n", ClassBook.Names(classId ?? "-"));
+            rename.Enabled = remove.Enabled = classId != null;
+            dirty = false;
+            filling = false;
             Count();
+        }
+
+        /// <summary>Another class in the list: offer to keep the names typed for the one before.</summary>
+        void Picked()
+        {
+            if (filling) return;
+            int at = classes.SelectedIndex;
+            if (at < 0 || at >= list.Count || list[at].Id == classId) return;
+            string next = list[at].Id;
+            if (!AskKeep()) { filling = true; classes.SelectedIndex = Math.Max(0, list.FindIndex(c => c.Id == classId)); filling = false; return; }
+            FillClasses(next);
+        }
+
+        /// <summary>True to go on (the names were kept or the teacher let them go).</summary>
+        bool AskKeep()
+        {
+            if (!dirty) return true;
+            var answer = MessageBox.Show(this, "Lưu danh sách vừa sửa của lớp " + classes.Text + "?", Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel) return false;
+            return answer == DialogResult.No || SaveNames();
         }
 
         List<string> Names() { return ClassRoster.Clean(box.Lines); }
         void Count() { count.Text = Names().Count + " tên"; }
+
+        bool SaveNames()
+        {
+            try
+            {
+                ClassBook.SaveNames(Names(), classId);
+                if (classId != null) ClassBook.Switch(classId);
+                else classId = ClassBook.CurrentId;
+                dirty = false;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("lưu danh sách: " + ex.Message);
+                MessageBox.Show(this, ex is System.IO.InvalidDataException ? ex.Message : "Không lưu được danh sách.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+
+        void AddClass()
+        {
+            if (!AskKeep()) return;
+            var made = ClassSwitcher.NewClass(this, k);
+            if (made != null) FillClasses(made.Id);
+            else FillClasses(classId);
+        }
+
+        void RenameClass()
+        {
+            if (classId == null) return;
+            string name = NameDialog.Ask(this, k, "Đổi tên lớp", classes.Text);
+            if (name == null) return;
+            try { ClassBook.Rename(classId, name); Usage.Count("class.rename"); }
+            catch (Exception ex) { ClassSwitcher.Problem(this, ex); return; }
+            bool keep = dirty; string typed = box.Text;
+            FillClasses(classId);
+            if (keep) { box.Text = typed; dirty = true; }
+        }
+
+        void DeleteClass()
+        {
+            if (classId == null) return;
+            var answer = MessageBox.Show(this, "Xoá lớp " + classes.Text + " và danh sách tên của lớp?\nKhông lấy lại được.", "Xoá lớp", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) return;
+            try { ClassBook.Delete(classId); Usage.Count("class.delete"); }
+            catch (Exception ex) { ClassSwitcher.Problem(this, ex); return; }
+            FillClasses(ClassBook.CurrentId);
+        }
 
         void OpenFile()
         {
@@ -603,6 +811,7 @@ namespace PhanTrang
                 {
                     var names = ClassRoster.FromFile(d.FileName);
                     box.Text = string.Join("\r\n", names);
+                    Usage.Count("class.import");
                 }
                 catch (Exception ex)
                 {
@@ -611,6 +820,124 @@ namespace PhanTrang
                     MessageBox.Show(this, why, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (DialogResult != DialogResult.OK && dirty && !AskKeep()) { e.Cancel = true; DialogResult = DialogResult.None; return; }
+            base.OnFormClosing(e);
+        }
+    }
+
+    /// <summary>Asks for a class name (new class or rename). Null if the teacher cancels.</summary>
+    sealed class NameDialog : Form
+    {
+        readonly TextBox box = new TextBox();
+
+        NameDialog(float k, string title, string name)
+        {
+            Text = title;
+            AutoScaleMode = AutoScaleMode.None;
+            Font = Ui.Body(k);
+            BackColor = Theme.Cream;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MinimizeBox = MaximizeBox = false;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size((int)(340 * k), (int)(150 * k));
+            int pad = (int)(14 * k), bh = (int)(40 * k);
+            var help = new Label { Text = "Tên lớp, ví dụ 6A", AutoSize = false, Location = new Point(pad, pad), Size = new Size(ClientSize.Width - 2 * pad, (int)(24 * k)), ForeColor = Theme.Text };
+            box.Font = Fonts.Get("ui", 16 * k);
+            box.MaxLength = ClassBook.MaxNameLength;
+            box.Text = name ?? "";
+            box.Location = new Point(pad, pad + (int)(28 * k));
+            box.Width = ClientSize.Width - 2 * pad;
+            box.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Done(); }
+                else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; DialogResult = DialogResult.Cancel; Close(); }
+            };
+            var ok = new RoundButton("Lưu", RoundButton.Kind.Primary, k) { Size = new Size((int)(90 * k), bh), BackColor = Theme.Cream };
+            var cancel = new RoundButton("Huỷ", RoundButton.Kind.Secondary, k) { Size = new Size((int)(80 * k), bh), BackColor = Theme.Cream };
+            cancel.Location = new Point(ClientSize.Width - pad - cancel.Width, ClientSize.Height - pad - bh);
+            ok.Location = new Point(cancel.Left - (int)(8 * k) - ok.Width, cancel.Top);
+            ok.Click += (s, e) => Done();
+            cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.AddRange(new Control[] { help, box, ok, cancel });
+            Shown += (s, e) => { box.Focus(); box.SelectAll(); };
+        }
+
+        void Done()
+        {
+            if (ClassBook.CleanName(box.Text).Length == 0) { box.Focus(); return; }
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        public static string Ask(IWin32Window owner, float k, string title, string name)
+        {
+            using (var d = new NameDialog(k, title, name))
+                return d.ShowDialog(owner) == DialogResult.OK ? ClassBook.CleanName(d.box.Text) : null;
+        }
+    }
+
+    /// <summary>
+    /// Switching the class being taught: the menu under the class name on a card (and, later, on the bar).
+    /// Lists the classes (the one being taught is ticked), then «Lớp mới…» and «Sửa danh sách…».
+    /// </summary>
+    static class ClassSwitcher
+    {
+        public static void Show(Control owner, Point at, float k, Func<bool> editList)
+        {
+            var menu = Menu(owner, k, editList);
+            menu.Closed += (s, e) => { if (owner.IsHandleCreated) owner.BeginInvoke(new Action(menu.Dispose)); };
+            menu.Show(owner, at);
+        }
+
+        public static ContextMenuStrip Menu(IWin32Window owner, float k, Func<bool> editList)
+        {
+            var menu = new ContextMenuStrip { Renderer = new PaperMenuRenderer(), Font = Fonts.Get("ui", 14 * k), ShowCheckMargin = true, ShowImageMargin = false };
+            string current = ClassBook.CurrentId;
+            foreach (var c in ClassBook.List())
+            {
+                string id = c.Id;
+                var item = new ToolStripMenuItem(c.Name + "  ·  " + c.Count + " tên") { Checked = id == current };
+                item.Click += (s, e) => { if (ClassBook.Switch(id)) Usage.Count("class.switch"); };
+                menu.Items.Add(item);
+            }
+            if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
+            var add = new ToolStripMenuItem("Lớp mới…");
+            add.Click += (s, e) => { if (NewClass(owner, k) != null && editList != null) editList(); };
+            menu.Items.Add(add);
+            var edit = new ToolStripMenuItem("Sửa danh sách…");
+            edit.Click += (s, e) => { if (editList != null) editList(); };
+            menu.Items.Add(edit);
+            int v = (int)(5 * k);
+            foreach (ToolStripItem i in menu.Items) if (i is ToolStripMenuItem) i.Padding = new Padding(0, v, 0, v);
+            return menu;
+        }
+
+        /// <summary>Asks for a name and makes the class (it becomes the class being taught). Null if cancelled.</summary>
+        public static ClassInfo NewClass(IWin32Window owner, float k)
+        {
+            string name = "";
+            while (true)
+            {
+                name = NameDialog.Ask(owner, k, "Lớp mới", name);
+                if (name == null) return null;
+                try { var made = ClassBook.Create(name); Usage.Count("class.add"); return made; }
+                catch (Exception ex) { if (!Problem(owner, ex)) return null; }
+            }
+        }
+
+        /// <summary>Tells the teacher what went wrong. True if it is worth trying again (a name problem).</summary>
+        public static bool Problem(IWin32Window owner, Exception ex)
+        {
+            bool named = ex is System.IO.InvalidDataException;
+            if (!named) Log.Write("lớp: " + ex.Message);
+            MessageBox.Show(owner, named ? ex.Message : "Không lưu được. Thầy cô thử lại.", "Lớp học", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return named && !ex.Message.StartsWith("Đã đủ");
         }
     }
 }

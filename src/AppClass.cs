@@ -65,7 +65,7 @@ namespace PhanTrang
                 case "timer": card = new TimerCard(k, Sounds); break;
                 case "picker": card = new PickerCard(k, Sounds, EditRoster); break;
                 case "groups": card = new GroupsCard(k, EditRoster, StartContest); break;
-                case "contest": card = new ContestCard(k, Sounds, null); break;
+                case "contest": card = new ContestCard(k, Sounds, null, EditRoster); break;
                 default: return;
             }
             ShowCard(card, id);
@@ -101,7 +101,7 @@ namespace PhanTrang
         {
             var open = cards.OfType<ContestCard>().FirstOrDefault();
             if (open != null) { open.UseTeams(teams); open.BringToFront(); return; }
-            ShowCard(new ContestCard(CardScale, Sounds, teams), "contest");
+            ShowCard(new ContestCard(CardScale, Sounds, teams, EditRoster), "contest");
         }
 
         /// <summary>The class list editor. True if the teacher saved a list.</summary>
@@ -124,8 +124,49 @@ namespace PhanTrang
             item.DropDownItems.Add(new ToolStripSeparator());
             foreach (var t in Instruments) { string id = t[0]; item.DropDownItems.Add(Entry(t[2], () => ClassTool(id), t[1])); }
             item.DropDownItems.Add(new ToolStripSeparator());
+            var current = Entry("Lớp đang dạy", null, "groups");
+            current.DropDown.Renderer = menu.Renderer;
+            current.DropDown.Font = menu.Font;
+            current.DropDownItems.Add(new ToolStripMenuItem("…"));   // filled when it opens
+            current.DropDownOpening += (s, e) =>
+            {
+                current.DropDownItems.Clear();
+                string id = CurrentClassId;
+                foreach (var c in Classes())
+                {
+                    string pick = c.Id;
+                    var entry = Entry(c.Name, () => SwitchClass(pick));
+                    entry.Checked = pick == id;
+                    current.DropDownItems.Add(entry);
+                }
+                if (current.DropDownItems.Count == 0) current.DropDownItems.Add(new ToolStripMenuItem("Chưa có lớp") { Enabled = false });
+            };
+            item.DropDownItems.Add(current);
             item.DropDownItems.Add(Entry("Danh sách lớp…", () => EditRoster(), "picker"));
             return item;
         }
+
+        // ---- the class being taught: for a class button on the bar (YC-018) ----
+
+        /// <summary>The name of the class being taught ("6A"), or null when there is no class yet.</summary>
+        public string CurrentClassName { get { return ClassBook.CurrentName; } }
+        public string CurrentClassId { get { return ClassBook.CurrentId; } }
+
+        /// <summary>The teacher's classes in natural order (6A, 6B, 10A).</summary>
+        public IList<ClassInfo> Classes() { return ClassBook.List(); }
+
+        /// <summary>Teach another class: open Gọi tên, Chia nhóm and Thi đua cards follow at once. False if there is no such class.</summary>
+        public bool SwitchClass(string id)
+        {
+            bool ok = ClassBook.Switch(id);
+            if (ok) Usage.Count("class.switch");
+            return ok;
+        }
+
+        /// <summary>The class menu (classes, «Lớp mới…», «Sửa danh sách…») shown under a control, e.g. a bar button.</summary>
+        public void ShowClassMenu(Control owner, Point at) { ClassSwitcher.Show(owner, at, (float)CardScale, EditRoster); }
+
+        /// <summary>Raised when the class being taught, its name or its list changes (to update a label).</summary>
+        public event Action ClassChanged { add { ClassBook.Changed += value; } remove { ClassBook.Changed -= value; } }
     }
 }

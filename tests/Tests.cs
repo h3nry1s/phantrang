@@ -799,6 +799,182 @@ static class T
             c.ResetScores();
             Check(!c.CanUndo && c.Scores.All(x => x == 0), "làm lại từ đầu");
         });
+        Console.WriteLine("\nLớp học: danh sách theo từng lớp");
+        Action<string, Action> inClassFolder = (name, body) =>
+        {
+            string folder = Path.Combine(Tmp, "lop-" + name);
+            Directory.CreateDirectory(folder);
+            Settings.Dir = folder;
+            try { Settings.Load(); body(); }
+            finally { Settings.Dir = null; Settings.Load(); }
+        };
+        Run("danh sách cũ thành lớp «Lớp của tôi», không mất tên, tệp cũ giữ lại làm bản sao", () => inClassFolder("chuyen", () =>
+        {
+            File.WriteAllLines(ClassRoster.SavedPath, new[] { "Nguyễn Văn An", "Trần Thị Bình", "Lê Chi" }, new UTF8Encoding(false));
+            var all = ClassBook.List();
+            Eq(1, all.Count, "một lớp");
+            Eq("Lớp của tôi", all[0].Name, "tên lớp");
+            Eq("Nguyễn Văn An|Trần Thị Bình|Lê Chi", string.Join("|", ClassRoster.Load()), "đủ tên");
+            Eq("Lớp của tôi", ClassBook.CurrentName, "lớp đang dạy");
+            Check(!File.Exists(ClassRoster.SavedPath), "tệp cũ không còn ở chỗ cũ (không chuyển lần hai)");
+            Eq("Nguyễn Văn An", File.ReadAllLines(ClassBook.BackupPath, Encoding.UTF8)[0], "bản sao tệp cũ");
+            Check(File.Exists(Path.Combine(ClassBook.Folder, all[0].Id + ".txt")), "tệp của lớp trong thư mục lop");
+            Settings.Load();
+            Eq(all[0].Id, Settings.CurrentClass, "nhớ lớp đang dạy trong caidat.ini");
+        }));
+        Run("máy mới: chưa có lớp; lưu tên lần đầu thì có «Lớp của tôi»", () => inClassFolder("moi", () =>
+        {
+            Eq(0, ClassBook.List().Count, "chưa có lớp");
+            Eq(null, ClassBook.CurrentName, "chưa có lớp đang dạy");
+            Eq(0, ClassRoster.Load().Count, "danh sách rỗng");
+            ClassRoster.Save(new[] { "An", "Bình" });
+            Eq("Lớp của tôi", ClassBook.CurrentName, "lớp đầu tiên");
+            Eq(2, ClassRoster.Load().Count, "đã lưu");
+        }));
+        Run("mỗi lớp một tệp UTF-8: lưu rồi đọc lại tên có dấu, đổi lớp đổi danh sách", () => inClassFolder("hai-lop", () =>
+        {
+            var a = ClassBook.Create("6A");
+            ClassBook.SaveNames(new[] { "1. Nguyễn Thị Ánh Tuyết", "Đặng Quốc Hưng", "Phạm Ngọc Ẩn" });
+            var b = ClassBook.Create("7C");
+            Eq("7C", ClassBook.CurrentName, "lớp mới thành lớp đang dạy");
+            ClassBook.SaveNames(new[] { "Võ Thị Ơn", "Lương Thế Vinh" });
+            Check(ClassBook.Switch(a.Id), "đổi lớp");
+            Eq("Nguyễn Thị Ánh Tuyết|Đặng Quốc Hưng|Phạm Ngọc Ẩn", string.Join("|", ClassRoster.Load()), "tên lớp 6A");
+            ClassBook.Switch(b.Id);
+            Eq("Võ Thị Ơn|Lương Thế Vinh", string.Join("|", ClassRoster.Load()), "tên lớp 7C");
+            var raw = File.ReadAllBytes(Path.Combine(ClassBook.Folder, a.Id + ".txt"));
+            Check(raw[0] != 0xEF, "UTF-8 không BOM");
+            Check(File.ReadAllText(Path.Combine(ClassBook.Folder, a.Id + ".txt"), Encoding.UTF8).Contains("Đặng Quốc Hưng"), "tên có dấu trong tệp");
+            Check(!ClassBook.Switch("../caidat"), "không đổi sang lớp không có");
+            Check(!ClassBook.Switch("khong-co"), "không đổi sang lớp không có (2)");
+            Eq("7C", ClassBook.CurrentName, "giữ lớp đang dạy");
+            Settings.Load();
+            Eq("7C", ClassBook.CurrentName, "nhớ lớp qua lần mở app sau");
+            ClassBook.Create("10A"); ClassBook.Create("6B");
+            Eq("6A|6B|7C|10A", string.Join("|", ClassBook.List().Select(c => c.Name)), "xếp 6A, 6B, 7C, 10A");
+        }));
+        Run("tên lớp lạ thành tên tệp an toàn; trùng tên, tên rỗng, quá 30 lớp bị chặn", () => inClassFolder("ten-la", () =>
+        {
+            Eq("lop-6a-b", ClassBook.SafeId("Lớp 6A/B"), "dấu và /");
+            Eq("lop", ClassBook.SafeId("../.."), "đường dẫn");
+            Eq("lop", ClassBook.SafeId("***"), "kí tự cấm");
+            Eq("lop-con", ClassBook.SafeId("CON"), "tên thiết bị Windows");
+            Eq("lop-com1", ClassBook.SafeId("com1"), "COM1");
+            Check(ClassBook.SafeId(new string('x', 200)).Length <= 32, "tên dài");
+            Eq("6A chuyên Toán", ClassBook.CleanName("  6A \r\n chuyên\tToán "), "một dòng");
+            foreach (var bad in new[] { "../../x", "CON", "6A:*?\"<>|", "Lớp\\6A", "..", "a\u0000b" })
+            {
+                var c = ClassBook.Create(bad);
+                string file = Path.Combine(ClassBook.Folder, c.Id + ".txt");
+                Check(File.Exists(file), "tệp nằm trong thư mục lop: " + bad);
+                Eq(Path.GetFullPath(ClassBook.Folder), Path.GetDirectoryName(Path.GetFullPath(file)), "không ra ngoài thư mục: " + bad);
+            }
+            Throws<InvalidDataException>(() => ClassBook.Create("   "), "tên rỗng");
+            Throws<InvalidDataException>(() => ClassBook.Create("con"), "trùng tên (không phân biệt hoa thường)");
+            ClassBook.Create("Lớp 6a"); ClassBook.Create("Lop-6A ");   // different names, the same file name: both kept
+            Eq(3, ClassBook.List().Count(c => c.Id.StartsWith("lop-6a")), "tên tệp trùng thì thêm số");
+            while (ClassBook.List().Count < ClassBook.MaxClasses) ClassBook.Create("Lớp " + ClassBook.List().Count);
+            Throws<InvalidDataException>(() => ClassBook.Create("Lớp thừa"), "tối đa 30 lớp");
+            Eq(new string('x', 30), ClassBook.CleanName(new string('x', 99)), "tên lớp tối đa 30 kí tự");
+        }));
+        Run("gọi tên theo lớp: đổi lớp rồi quay lại vẫn không gọi trùng trong buổi", () => inClassFolder("goi-ten", () =>
+        {
+            var a = ClassBook.Create("6A"); ClassBook.SaveNames(new[] { "An", "Bình", "Chi" });
+            var b = ClassBook.Create("6B"); ClassBook.SaveNames(new[] { "Dũng", "Em" });
+            ClassBook.Switch(a.Id);
+            string first = ClassBook.Picker().Next();
+            Check(new[] { "An", "Bình", "Chi" }.Contains(first), "gọi bạn lớp 6A");
+            ClassBook.Switch(b.Id);
+            Eq(2, ClassBook.Picker().Count, "lớp 6B có 2 bạn");
+            Check(new[] { "Dũng", "Em" }.Contains(ClassBook.Picker().Next()), "gọi bạn lớp 6B");
+            ClassBook.Switch(a.Id);
+            var p = ClassBook.Picker();
+            Eq(2, p.Left, "6A còn 2 bạn chưa gọi");
+            Check(!new[] { p.Next(), p.Next() }.Contains(first), "không gọi lại bạn đã gọi");
+            ClassBook.SaveNames(new[] { "An", "Bình", "Chi", "Giang" });
+            Eq(4, ClassBook.Picker().Left, "danh sách mới thì gọi lại từ đầu");
+        }));
+        Run("chia nhóm theo lớp: nhớ nhóm lần trước, danh sách mới thì bỏ nhóm cũ", () => inClassFolder("nhom", () =>
+        {
+            var a = ClassBook.Create("6A");
+            var names = new[] { "Nguyễn An", "Trần Bình", "Lê Chi", "Phạm Dũng", "Võ Em", "Lê Chi" };   // two pupils share a name
+            ClassBook.SaveNames(names);
+            var g = Grouping.IntoGroups(ClassRoster.Load(), 3, new Random(5));
+            ClassBook.SaveGroups(g);
+            var b = ClassBook.Create("6B"); ClassBook.SaveNames(new[] { "Hoa", "Minh" });
+            Eq(0, ClassBook.Groups().Count, "lớp 6B chưa chia nhóm");
+            ClassBook.Switch(a.Id);
+            var back = ClassBook.Groups();
+            Eq(string.Join(";", g.Select(x => string.Join(",", x))), string.Join(";", back.Select(x => string.Join(",", x))), "đúng nhóm cũ");
+            Eq(6, back.Sum(x => x.Count), "đủ 6 bạn (kể cả hai bạn trùng tên)");
+            ClassBook.SaveNames(names);
+            Eq(3, ClassBook.Groups().Count, "lưu lại danh sách y hệt: giữ nhóm");
+            ClassBook.SaveNames(names.Take(5).ToList());
+            Eq(0, ClassBook.Groups().Count, "danh sách đổi: bỏ nhóm cũ");
+        }));
+        Run("thi đua theo lớp: giữ điểm từng lớp tới khi Làm mới", () => inClassFolder("thi-dua", () =>
+        {
+            var a = ClassBook.Create("6A");
+            Eq(null, ClassBook.LoadContest(), "chưa có bảng điểm");
+            var c = new Contest(new[] { "Nhóm 1", "Nhóm 2", "Nhóm | 3" });
+            c.Add(0, 3); c.Add(2, -1);
+            ClassBook.SaveContest(c);
+            var b = ClassBook.Create("6B");
+            Eq(null, ClassBook.LoadContest(), "lớp 6B bảng riêng");
+            var d = Contest.Numbered(2, "Tổ"); d.Add(1, 7);
+            ClassBook.SaveContest(d);
+            ClassBook.Switch(a.Id);
+            Settings.Load();
+            var back = ClassBook.LoadContest();
+            Eq("Nhóm 1|Nhóm 2|Nhóm | 3", string.Join("|", back.Teams), "tên đội");
+            Eq("3,0,-1", string.Join(",", back.Scores), "điểm 6A");
+            ClassBook.Switch(b.Id);
+            Eq("0,7", string.Join(",", ClassBook.LoadContest().Scores), "điểm 6B");
+            var e = ClassBook.LoadContest(); e.ResetScores(); ClassBook.SaveContest(e);
+            Eq("0,0", string.Join(",", ClassBook.LoadContest().Scores), "Làm mới về 0");
+            ClassBook.SaveNames(new[] { "Hoa" });
+            Eq(2, ClassBook.LoadContest().Teams.Count, "sửa danh sách không mất bảng điểm");
+        }));
+        Run("đổi tên, xoá lớp: xoá lớp đang dạy thì sang lớp còn lại", () => inClassFolder("xoa", () =>
+        {
+            var a = ClassBook.Create("6A"); ClassBook.SaveNames(new[] { "An" });
+            var b = ClassBook.Create("6B"); ClassBook.SaveNames(new[] { "Bình" });
+            int changes = 0; Action count = () => changes++;
+            ClassBook.Changed += count;
+            try
+            {
+                ClassBook.Rename(b.Id, "6B chuyên");
+                Eq("6B chuyên", ClassBook.CurrentName, "tên mới");
+                Eq("Bình", ClassRoster.Load()[0], "đổi tên giữ danh sách");
+                Throws<InvalidDataException>(() => ClassBook.Rename(b.Id, "6a"), "không đổi trùng tên lớp khác");
+                ClassBook.Rename(b.Id, "6B CHUYÊN");   // its own name in other letters is fine
+                ClassBook.Delete(b.Id);
+                Check(!File.Exists(Path.Combine(ClassBook.Folder, b.Id + ".txt")), "tệp lớp bị xoá");
+                Eq("6A", ClassBook.CurrentName, "sang lớp còn lại");
+                Eq("An", ClassRoster.Load()[0], "danh sách lớp còn lại");
+                ClassBook.Delete(a.Id);
+                Eq(null, ClassBook.CurrentName, "hết lớp");
+                Eq(0, ClassRoster.Load().Count, "danh sách rỗng");
+                ClassBook.Delete("../caidat");
+                Check(File.Exists(Path.Combine(Settings.Dir, "caidat.ini")), "không xoá tệp ngoài thư mục lop");
+                Check(changes >= 4, "báo cho các thẻ đang mở (" + changes + ")");
+            }
+            finally { ClassBook.Changed -= count; }
+        }));
+        Run("tệp lớp hỏng hay bị sửa tay: nhóm sai thì bỏ, dòng lạ thì bỏ qua", () =>
+        {
+            var d = ClassData.Parse(new[] { "#lop=6A", "#nhom=0,1", "#nhom=1,2", "#doi=x|Tổ 1", "#doi=4|Tổ 2", "#la=1", "An", "Bình", "Chi" });
+            Eq("6A", d.Name, "tên lớp");
+            Eq(3, d.Names.Count, "tên học sinh");
+            Eq(0, d.Groups.Count, "một bạn hai nhóm: bỏ nhóm");
+            Eq(0, d.Teams.Count, "một đội không thành bảng điểm");
+            var e = ClassData.Parse(new[] { "#nhom=0,9", "An", "#doi=99999|A", "#doi=-3|B" });
+            Eq(0, e.Groups.Count, "nhóm trỏ ra ngoài danh sách");
+            Eq("9999,-3", string.Join(",", e.Scores), "điểm trong giới hạn");
+            Eq(0, ClassData.Parse(new[] { "#lop=x", "#An" }).Names.Count, "dòng # không thành tên");
+            string json = Usage.Payload("id", "1", "store", "10", new Dictionary<string, int> { { "class.add", 1 }, { "class.switch", 1 }, { "class.rename", 1 }, { "class.delete", 1 }, { "class.import", 1 } });
+            foreach (var key in new[] { "class.add", "class.switch", "class.rename", "class.delete", "class.import" }) Check(json.Contains("\"" + key + "\":1"), key + " qua được bộ lọc");
+        });
         Run("đếm ngược: tạm dừng, chạy tiếp, thêm giờ, hết giờ", () =>
         {
             var t = new Countdown(60);

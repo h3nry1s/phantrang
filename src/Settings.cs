@@ -263,6 +263,8 @@ namespace PhanTrang
         public static int TimerSeconds { get { return (int)Number("timerSeconds", 300, 1, 5999); } set { Put("timerSeconds", value.ToString(CultureInfo.InvariantCulture), false); } }
         public static int GroupCount { get { return (int)Number("groupCount", 4, 2, 12); } set { Put("groupCount", value.ToString(CultureInfo.InvariantCulture), false); } }
         public static int TeamCount { get { return (int)Number("teamCount", 4, 2, 8); } set { Put("teamCount", value.ToString(CultureInfo.InvariantCulture), false); } }
+        /// <summary>The class being taught (its file id in the lop folder; see ClassBook).</summary>
+        public static string CurrentClass { get { return Text("currentClass", ""); } set { Put("currentClass", value ?? "", false); } }
 
         /// <summary>Faint ruled lines across the screen while typing, and the next line snaps to them.</summary>
         public static bool TypeLines { get { return Flag("typeLines", true); } set { SetFlag("typeLines", value); } }

@@ -13,28 +13,21 @@ namespace PhanTrang
 {
     /// <summary>
     /// The class list: the pupils' names, read from a text file, a CSV or an Excel sheet, or typed one per line.
-    /// Kept only on this computer (%APPDATA%\PhanTrang\danh-sach-lop.txt), never sent anywhere.
+    /// Kept only on this computer, one file per class (see <see cref="ClassBook"/>), never sent anywhere.
     /// </summary>
     public static class ClassRoster
     {
         public const int MaxNames = 300, MaxNameLength = 60;
         const long MaxFileBytes = 20L << 20;
 
+        /// <summary>The single list of the versions before classes (%APPDATA%\PhanTrang\danh-sach-lop.txt); moved into the first class.</summary>
         public static string SavedPath { get { return Path.Combine(Settings.Dir, "danh-sach-lop.txt"); } }
 
-        /// <summary>The saved list (empty if there is none yet).</summary>
-        public static List<string> Load()
-        {
-            try { return File.Exists(SavedPath) ? Clean(File.ReadAllLines(SavedPath, Encoding.UTF8)) : new List<string>(); }
-            catch (IOException) { return new List<string>(); }
-            catch (UnauthorizedAccessException) { return new List<string>(); }
-        }
+        /// <summary>The names of the class being taught (empty if there is none yet).</summary>
+        public static List<string> Load() { return ClassBook.Names(); }
 
-        public static void Save(IList<string> names)
-        {
-            Directory.CreateDirectory(Settings.Dir);
-            File.WriteAllLines(SavedPath, Clean(names), new UTF8Encoding(false));
-        }
+        /// <summary>Saves the names into the class being taught (a first class «Lớp của tôi» is made if there is none).</summary>
+        public static void Save(IList<string> names) { ClassBook.SaveNames(names); }
 
         /// <summary>One name per line: blank lines, numbering ("1.", "02)", "3 -") and repeated spaces are removed; duplicates stay (two pupils may share a name).</summary>
         public static List<string> Clean(IEnumerable<string> lines)
@@ -44,7 +37,7 @@ namespace PhanTrang
             foreach (var raw in lines)
             {
                 if (raw == null) continue;
-                string s = Regex.Replace(raw.Replace('\t', ' '), @"\s+", " ").Trim().Trim('﻿');
+                string s = Regex.Replace(raw.Replace('\t', ' '), @"\s+", " ").Trim().Trim('﻿').TrimStart('#').Trim();   // '#' starts a note line in a class file
                 s = Regex.Replace(s, @"^\d{1,3}\s*[\.\)\-:]?\s+", "");          // "1. An", "12) Bình", "3 - Chi"
                 if (s.Length == 0 || Regex.IsMatch(s, @"^\d+$")) continue;
                 string f = Fold(s);
@@ -104,7 +97,7 @@ namespace PhanTrang
             return cells.ToArray();
         }
 
-        static string Fold(string s)
+        internal static string Fold(string s)
         {
             var d = (s ?? "").Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
             var sb = new StringBuilder();
@@ -249,6 +242,384 @@ namespace PhanTrang
         }
     }
 
+    /// <summary>A class as listed in the switcher: its file id (safe file name) and the name the teacher gave it.</summary>
+    public sealed class ClassInfo
+    {
+        public string Id, Name;
+        public int Count;
+    }
+
+    /// <summary>
+    /// One class's file: its name, the pupils, the groups from the last "Chia nhóm" (as positions in the list)
+    /// and the "Thi đua" board. Plain UTF-8 text, one name per line; lines starting with '#' carry the rest:
+    ///   #lop=6A · #nhom=0,4,7 (one line per group) · #doi=12|Tổ 1 (points, then the team's name)
+    /// </summary>
+    public sealed class ClassData
+    {
+        public string Name = "";
+        public List<string> Names = new List<string>();
+        public List<List<int>> Groups = new List<List<int>>();
+        public List<string> Teams = new List<string>();
+        public List<int> Scores = new List<int>();
+
+        public static ClassData Parse(IEnumerable<string> lines)
+        {
+            var d = new ClassData();
+            var names = new List<string>();
+            foreach (var raw in lines ?? Enumerable.Empty<string>())
+            {
+                string line = (raw ?? "").Trim('﻿', ' ', '\t');
+                if (!line.StartsWith("#")) { names.Add(line); continue; }
+                int eq = line.IndexOf('=');
+                if (eq < 0) continue;
+                string key = line.Substring(1, eq - 1).Trim(), value = line.Substring(eq + 1);
+                if (key == "lop") d.Name = ClassBook.CleanName(value);
+                else if (key == "nhom")
+                {
+                    var g = new List<int>();
+                    foreach (var part in value.Split(','))
+                    {
+                        int i;
+                        if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out i)) g.Add(i);
+                    }
+                    if (g.Count > 0 && d.Groups.Count < 50) d.Groups.Add(g);
+                }
+                else if (key == "doi" && d.Teams.Count < Contest.MaxTeams)
+                {
+                    int bar = value.IndexOf('|'), score;
+                    if (bar < 0 || !int.TryParse(value.Substring(0, bar).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out score)) continue;
+                    string team = value.Substring(bar + 1).Trim();
+                    d.Teams.Add(team.Length == 0 ? "Đội " + (d.Teams.Count + 1) : team.Length > 40 ? team.Substring(0, 40) : team);
+                    d.Scores.Add(Math.Max(-Contest.Limit, Math.Min(Contest.Limit, score)));
+                }
+            }
+            d.Names = ClassRoster.Clean(names);
+            if (!GroupsFit(d.Groups, d.Names.Count)) d.Groups.Clear();
+            if (d.Teams.Count < 2) { d.Teams.Clear(); d.Scores.Clear(); }
+            return d;
+        }
+
+        /// <summary>Every position is a pupil of the list and nobody is in two groups.</summary>
+        static bool GroupsFit(List<List<int>> groups, int count)
+        {
+            var seen = new HashSet<int>();
+            foreach (var g in groups) foreach (int i in g) if (i < 0 || i >= count || !seen.Add(i)) return false;
+            return true;
+        }
+
+        public List<string> Lines()
+        {
+            var lines = new List<string> { "#lop=" + ClassBook.CleanName(Name) };
+            foreach (var g in Groups) lines.Add("#nhom=" + string.Join(",", g.Select(i => i.ToString(CultureInfo.InvariantCulture))));
+            for (int i = 0; i < Teams.Count && i < Scores.Count; i++)
+                lines.Add("#doi=" + Scores[i].ToString(CultureInfo.InvariantCulture) + "|" + Regex.Replace(Teams[i] ?? "", @"[\r\n]+", " "));
+            lines.AddRange(ClassRoster.Clean(Names));
+            return lines;
+        }
+
+        /// <summary>The saved groups as names (empty if there are none).</summary>
+        public List<List<string>> GroupNames() { return Groups.Select(g => g.Select(i => Names[i]).ToList()).ToList(); }
+
+        /// <summary>Keeps groups of names as positions in the list (a name given twice takes the next unused place).</summary>
+        public void SetGroups(IList<List<string>> groups)
+        {
+            Groups.Clear();
+            if (groups == null) return;
+            var used = new HashSet<int>();
+            foreach (var g in groups)
+            {
+                var ids = new List<int>();
+                foreach (var name in g)
+                {
+                    int at = -1;
+                    for (int i = 0; i < Names.Count; i++) if (Names[i] == name && !used.Contains(i)) { at = i; break; }
+                    if (at < 0) { Groups.Clear(); return; }   // not this class's list: nothing to keep
+                    used.Add(at);
+                    ids.Add(at);
+                }
+                Groups.Add(ids);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The teacher's classes (6A, 6B, 7C…): one UTF-8 file per class in %APPDATA%\PhanTrang\lop\, only on this
+    /// computer, never sent. One class is "being taught" (remembered in the settings); Gọi tên, Chia nhóm and Thi đua
+    /// use it. The list of earlier versions becomes the first class «Lớp của tôi» (the old file stays, renamed).
+    /// </summary>
+    public static class ClassBook
+    {
+        public const int MaxClasses = 30, MaxNameLength = 30;
+        public const string FirstName = "Lớp của tôi";
+
+        /// <summary>A class was added, renamed, deleted or switched to, or its names changed.</summary>
+        public static event Action Changed;
+
+        public static string Folder { get { return Path.Combine(Settings.Dir, "lop"); } }
+        public static string BackupPath { get { return Path.Combine(Settings.Dir, "danh-sach-lop.cu.txt"); } }
+        static string PathOf(string id) { return Path.Combine(Folder, id + ".txt"); }
+        static readonly Regex IdRule = new Regex(@"^[a-z0-9][a-z0-9\-]{0,39}$");
+        static readonly HashSet<string> Reserved = new HashSet<string> { "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9" };
+        static string checkedDir;
+
+        static void Announce() { if (Changed != null) Changed(); }
+
+        /// <summary>A class name as kept: one line, single spaces, at most 30 characters.</summary>
+        public static string CleanName(string name)
+        {
+            string s = Regex.Replace(name ?? "", @"[\p{C}]", " ");
+            s = Regex.Replace(s, @"\s+", " ").Trim().Trim('#').Trim();
+            return s.Length > MaxNameLength ? s.Substring(0, MaxNameLength).TrimEnd() : s;
+        }
+
+        /// <summary>A safe file name for a class name: "Lớp 6A/B" → "lop-6a-b"; Windows device names and empty names get a prefix.</summary>
+        public static string SafeId(string name)
+        {
+            string s = Regex.Replace(ClassRoster.Fold(name ?? ""), @"[^a-z0-9]+", "-").Trim('-');
+            if (s.Length > 32) s = s.Substring(0, 32).Trim('-');
+            if (s.Length == 0) s = "lop";
+            if (Reserved.Contains(s)) s = "lop-" + s;
+            return s;
+        }
+
+        static bool ValidId(string id) { return id != null && IdRule.IsMatch(id) && !Reserved.Contains(id); }
+
+        /// <summary>Moves the list of earlier versions into a first class, once (when there are no class files yet).</summary>
+        static void Ready()
+        {
+            string dir = Settings.Dir;
+            if (checkedDir == dir) return;
+            checkedDir = dir;
+            try
+            {
+                if (Directory.Exists(Folder) && Directory.GetFiles(Folder, "*.txt").Length > 0) return;
+                string old = ClassRoster.SavedPath;
+                if (!File.Exists(old)) return;
+                var names = ClassRoster.Clean(File.ReadAllLines(old, Encoding.UTF8));
+                if (names.Count > 0)
+                {
+                    var d = new ClassData { Name = FirstName, Names = names };
+                    string id = SafeId(FirstName);
+                    Write(id, d);
+                    Settings.CurrentClass = id;
+                }
+                string backup = BackupPath;
+                for (int n = 2; File.Exists(backup); n++) backup = Path.Combine(Settings.Dir, "danh-sach-lop.cu" + n + ".txt");
+                File.Move(old, backup);
+            }
+            catch (IOException e) { Log.Write("chuyển danh sách lớp cũ: " + e.Message); }
+            catch (UnauthorizedAccessException e) { Log.Write("chuyển danh sách lớp cũ: " + e.Message); }
+        }
+
+        // the cards repaint often: files are read once until something is written
+        static readonly Dictionary<string, string[]> fileCache = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        static List<ClassInfo> listCache;
+        static string listDir;
+        static void Forget() { fileCache.Clear(); listCache = null; }
+
+        static ClassData Read(string id)
+        {
+            if (!ValidId(id)) return null;
+            try
+            {
+                string p = PathOf(id);
+                string[] lines;
+                if (!fileCache.TryGetValue(p, out lines))
+                {
+                    if (!File.Exists(p)) return null;
+                    fileCache[p] = lines = File.ReadAllLines(p, Encoding.UTF8);
+                }
+                var d = ClassData.Parse(lines);
+                if (d.Name.Length == 0) d.Name = id;
+                return d;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>Through a temporary file, so a power cut never leaves half a list.</summary>
+        static void Write(string id, ClassData d)
+        {
+            Forget();
+            Directory.CreateDirectory(Folder);
+            string p = PathOf(id), tmp = p + ".tmp";
+            File.WriteAllLines(tmp, d.Lines(), new UTF8Encoding(false));
+            if (File.Exists(p)) File.Replace(tmp, p, null);
+            else File.Move(tmp, p);
+        }
+
+        /// <summary>All classes, in a natural order (6A, 6B, 10A).</summary>
+        public static List<ClassInfo> List()
+        {
+            Ready();
+            if (listCache != null && listDir == Settings.Dir) return listCache.ToList();
+            var list = new List<ClassInfo>();
+            try
+            {
+                if (!Directory.Exists(Folder)) return list;
+                foreach (var f in Directory.GetFiles(Folder, "*.txt"))
+                {
+                    string id = Path.GetFileNameWithoutExtension(f);
+                    var d = Read(id);
+                    if (d != null) list.Add(new ClassInfo { Id = id, Name = d.Name, Count = d.Names.Count });
+                    if (list.Count >= MaxClasses * 2) break;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            listCache = list.OrderBy(c => NaturalKey(c.Name), StringComparer.Ordinal).ThenBy(c => c.Id, StringComparer.Ordinal).ToList();
+            listDir = Settings.Dir;
+            return listCache.ToList();
+        }
+
+        static string NaturalKey(string name)
+        {
+            return Regex.Replace(ClassRoster.Fold(name), @"\d+", m => m.Value.TrimStart('0').PadLeft(6, '0'));
+        }
+
+        /// <summary>The class being taught (the first one if the remembered one is gone); null if there is no class.</summary>
+        public static ClassInfo Current
+        {
+            get
+            {
+                var all = List();
+                if (all.Count == 0) return null;
+                string id = Settings.CurrentClass;
+                return all.FirstOrDefault(c => c.Id == id) ?? all[0];
+            }
+        }
+
+        public static string CurrentId { get { var c = Current; return c == null ? null : c.Id; } }
+        /// <summary>The name of the class being taught, or null.</summary>
+        public static string CurrentName { get { var c = Current; return c == null ? null : c.Name; } }
+
+        /// <summary>Teach another class. False if there is no such class.</summary>
+        public static bool Switch(string id)
+        {
+            if (Read(id) == null) return false;
+            bool changed = CurrentId != id;
+            Settings.CurrentClass = id;
+            if (changed) Announce();
+            return true;
+        }
+
+        static string NameProblem(string name, string except)
+        {
+            if (name.Length == 0) return "Thầy cô gõ tên lớp, ví dụ 6A.";
+            string f = ClassRoster.Fold(name);
+            if (List().Any(c => c.Id != except && ClassRoster.Fold(c.Name) == f)) return "Đã có lớp «" + name + "».";
+            return null;
+        }
+
+        /// <summary>A new, empty class, which becomes the class being taught. Problems become an InvalidDataException with a message for the teacher.</summary>
+        public static ClassInfo Create(string name)
+        {
+            name = CleanName(name);
+            string why = NameProblem(name, null);
+            if (why != null) throw new InvalidDataException(why);
+            if (List().Count >= MaxClasses) throw new InvalidDataException("Đã đủ " + MaxClasses + " lớp. Thầy cô xoá bớt lớp cũ trước.");
+            string baseId = SafeId(name), id = baseId;
+            for (int n = 2; File.Exists(PathOf(id)); n++) id = baseId + "-" + n;
+            Write(id, new ClassData { Name = name });
+            Settings.CurrentClass = id;
+            Announce();
+            return new ClassInfo { Id = id, Name = name };
+        }
+
+        /// <summary>Gives a class another name (its file keeps its name).</summary>
+        public static void Rename(string id, string name)
+        {
+            var d = Read(id);
+            if (d == null) throw new InvalidDataException("Không thấy lớp này.");
+            name = CleanName(name);
+            string why = NameProblem(name, id);
+            if (why != null) throw new InvalidDataException(why);
+            d.Name = name;
+            Write(id, d);
+            Announce();
+        }
+
+        /// <summary>Deletes a class and its list (the caller asks the teacher first). The first remaining class is taught next.</summary>
+        public static void Delete(string id)
+        {
+            if (Read(id) == null) return;
+            bool wasCurrent = CurrentId == id;
+            Forget();
+            File.Delete(PathOf(id));
+            pickers.Remove(Settings.Dir + "|" + id);
+            if (wasCurrent) { var next = Current; Settings.CurrentClass = next == null ? "" : next.Id; }
+            Announce();
+        }
+
+        /// <summary>A class's file (null if there is none). Without an id: the class being taught.</summary>
+        public static ClassData Data(string id = null) { return Read(id ?? CurrentId); }
+
+        /// <summary>The names of a class (the class being taught without an id).</summary>
+        public static List<string> Names(string id = null) { var d = Data(id); return d == null ? new List<string>() : d.Names; }
+
+        /// <summary>Saves the names of the class being taught (makes «Lớp của tôi» if there is no class). A new list drops the old groups.</summary>
+        public static void SaveNames(IList<string> names, string id = null)
+        {
+            id = id ?? CurrentId;
+            if (id == null) id = Create(FirstName).Id;
+            var d = Read(id);
+            if (d == null) throw new InvalidDataException("Không thấy lớp này.");
+            var clean = ClassRoster.Clean(names);
+            if (!clean.SequenceEqual(d.Names)) d.Groups.Clear();
+            d.Names = clean;
+            Write(id, d);
+            Announce();
+        }
+
+        /// <summary>Keeps the groups of the last "Chia nhóm" for the class being taught.</summary>
+        public static void SaveGroups(IList<List<string>> groups)
+        {
+            string id = CurrentId;
+            var d = Read(id);
+            if (d == null) return;
+            d.SetGroups(groups);
+            Write(id, d);
+        }
+
+        /// <summary>The groups kept for the class being taught (empty if none).</summary>
+        public static List<List<string>> Groups() { var d = Data(); return d == null ? new List<List<string>>() : d.GroupNames(); }
+
+        /// <summary>Keeps the "Thi đua" board of the class being taught (until the teacher presses «Làm mới»).</summary>
+        public static void SaveContest(Contest contest)
+        {
+            string id = CurrentId;
+            var d = Read(id);
+            if (d == null || contest == null) return;
+            d.Teams = contest.Teams.ToList();
+            d.Scores = contest.Scores.ToList();
+            Write(id, d);
+        }
+
+        /// <summary>The board kept for the class being taught; null if there is none.</summary>
+        public static Contest LoadContest()
+        {
+            var d = Data();
+            return d == null || d.Teams.Count < 2 ? null : new Contest(d.Teams, d.Scores);
+        }
+
+        static readonly Dictionary<string, NamePicker> pickers = new Dictionary<string, NamePicker>();
+
+        /// <summary>
+        /// The name picker of the class being taught. Each class keeps its own while the app runs, so going to 6B and
+        /// back to 6A does not call a 6A pupil twice; a changed list starts afresh.
+        /// </summary>
+        public static NamePicker Picker()
+        {
+            string id = CurrentId;
+            var names = Names(id);
+            if (id == null) return new NamePicker(names);
+            string key = Settings.Dir + "|" + id;
+            NamePicker p;
+            if (!pickers.TryGetValue(key, out p) || !p.All.SequenceEqual(names)) pickers[key] = p = new NamePicker(names);
+            return p;
+        }
+    }
+
     /// <summary>Calls names at random. Everyone is called once before anyone is called again.</summary>
     public sealed class NamePicker
     {
@@ -357,6 +728,12 @@ namespace PhanTrang
                 Teams.Add(string.IsNullOrWhiteSpace(t) ? "Đội " + (Teams.Count + 1) : t.Trim());
                 Scores.Add(0);
             }
+        }
+
+        /// <summary>Teams with the points they already have (a class's saved board).</summary>
+        public Contest(IList<string> teams, IList<int> scores) : this(teams)
+        {
+            for (int i = 0; i < Scores.Count && scores != null && i < scores.Count; i++) Scores[i] = Math.Max(-Limit, Math.Min(Limit, scores[i]));
         }
 
         public static Contest Numbered(int count, string word)
