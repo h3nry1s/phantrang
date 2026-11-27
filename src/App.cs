@@ -35,7 +35,10 @@ namespace PhanTrang
         bool shortcutsPaused, escBound, editBound;
         bool menuOpen, dialogOpen, collapsed, windowsPointer;
         bool leftHeld, rightHeld;
-        PointF pressedAt;
+        PointF pressedAt, panAt;
+        readonly ZoomControl zoom;
+        string toolBeforePan;                          // what the hand («Kéo trang») gives back
+        readonly Dictionary<string, double> lastCounted = new Dictionary<string, double>();
         double lastFrame, lastMoved, showBarUntil, lastZoneScan = -1, lastRaise, quietUntil, lastGateCheck;
         int lastX = int.MinValue, lastY;
         int movePosted, gateRestarts;
@@ -57,6 +60,8 @@ namespace PhanTrang
         public TeacherApp(string[] args)
         {
             ui.CreateControl();
+            // the zoom never changes in the middle of a line; whatever is half drawn is ended before it does
+            zoom = new ZoomControl(() => Stage.View) { Busy = () => leftHeld && Settings.Tool != "pan", BeforeChange = () => Stage.EndAll() };
             gate.Report = OnGate;
             rawMouse.Button += (b, down) => { if (down) holdGuard.RawDown(b, Now); else holdGuard.RawUp(b, Now); };
             gate.HoleTest = geo.Hit;
@@ -172,6 +177,9 @@ namespace PhanTrang
         {
             bool capture = on && !menuOpen && !dialogOpen && (!MouseMode || Stage.Pictures.Placing);
             gate.Capturing = capture;
+            // the wheel is ours only over a board page (Ctrl + wheel), and the plain wheel only while it is zoomed in
+            gate.WheelZooms = capture && Stage.Book.OnBoard;
+            gate.WheelPans = capture && Stage.Book.OnBoard && zoom.Zoomed;
             bool typingFocused = typePanel != null && typePanel.Visible;
             BindEscape(capture && !typingFocused);
             BindEdit(capture && !MouseMode && !(typingFocused && typePanel.ContainsFocus));
@@ -211,6 +219,7 @@ namespace PhanTrang
 
         void Refresh()
         {
+            FollowPage();
             toolbar.Rebuild();
             if (on) Frame();
         }
@@ -233,7 +242,7 @@ namespace PhanTrang
             }
             Usage.Count("on");
             on = true;
-            if (MouseMode) Settings.Tool = "pointer";   // switching on means: show the chalk
+            if (MouseMode || Settings.Tool == "pan") Settings.Tool = "pointer";   // switching on means: show the chalk (and the page starts at 100 %)
             windowsPointer = false;
             Stage.Look.Hidden = false;
             // the board goes on the toolbar's monitor (the one it was last dropped on), not wherever the mouse is
@@ -312,7 +321,75 @@ namespace PhanTrang
                 case GateKind.Up: Post(() => Released(e.Button)); break;
                 case GateKind.BypassDown: Post(BypassPressed); break;
                 case GateKind.BypassUp: Post(() => { Stage.Look.Held = false; quietUntil = Now + 1; }); break;
+                case GateKind.Wheel: Post(() => Wheeled(e)); break;
             }
+        }
+
+        // ---- zoom (board pages) ----
+
+        /// <summary>Counts a zoom gesture once, not every wheel notch or every move of the hand.</summary>
+        void CountGesture(string key)
+        {
+            double last;
+            if (!lastCounted.TryGetValue(key, out last) || Now - last > 2) Usage.Count(key);
+            lastCounted[key] = Now;
+        }
+
+        /// <summary>Another page, a new lesson, the board switched off: back to 100 %.</summary>
+        void FollowPage()
+        {
+            if (zoom.Follow(on && Stage.Book.OnBoard ? Stage.Current : null)) Zoomed();
+        }
+
+        /// <summary>After any change of zoom: the hand goes away at 100 %, a half-typed line takes its new size, the bar its new %.</summary>
+        void Zoomed()
+        {
+            if (Settings.Tool == "pan" && !zoom.Zoomed) SetTool(toolBeforePan ?? "pointer");
+            RefreshTyping();
+            toolbar.Rebuild();
+            lastMoved = Now;
+        }
+
+        /// <summary>The first three times the page is zoomed in: how to zoom with the wheel and how to come back.</summary>
+        void ZoomCoach()
+        {
+            if (!zoom.Zoomed || Settings.HintSeen("zoom") >= 3) return;
+            Settings.MarkHint("zoom");
+            toolbar.Coach(new[] { new[] { "Giữ Ctrl rồi lăn chuột", "để phóng to, thu nhỏ" }, new[] { "Bấm số %", "để về 100%" } });
+        }
+
+        /// <summary>Ctrl + wheel zooms around the mouse; the plain wheel (Shift: sideways) moves a zoomed-in page.</summary>
+        void Wheeled(GateEvent e)
+        {
+            if (!on || !Stage.Book.OnBoard) return;
+            FollowPage();
+            if (e.Ctrl && !e.Sideways)
+            {
+                if (!zoom.Wheel(e.Delta, ToLayer(e.At))) return;
+                CountGesture("zoom.wheel");
+                ZoomCoach();
+            }
+            else
+            {
+                if (!zoom.WheelPan(e.Delta, e.Sideways, e.Shift)) return;
+                CountGesture("zoom.pan");
+            }
+            Zoomed();
+            Frame();
+        }
+
+        /// <summary>− · % · + on the bar: around the middle of the screen; the % goes back to 100 %.</summary>
+        void ZoomButton(string arg)
+        {
+            if (!on || !Stage.Book.OnBoard) return;
+            FollowPage();
+            var middle = new PointF(Stage.View.W / 2f, Stage.View.H / 2f);
+            bool changed = arg == "in" ? zoom.In(middle) : arg == "out" ? zoom.Out(middle) : arg == "reset" && zoom.Reset();
+            if (!changed) return;
+            CountGesture("zoom.button");
+            if (arg == "in") ZoomCoach();
+            Zoomed();
+            Refresh();
         }
 
         /// <summary>A desktop point on the layer's screen (where the pointer and the rulers are drawn).</summary>
@@ -357,6 +434,7 @@ namespace PhanTrang
                 case "stamp": Stage.AddStamp(Settings.StampKind, at); Sounds.StampSound(); toolbar.Rebuild(); break;
                 case "eraser": Stage.EraseAt(at); break;
                 case "image": Stage.Pictures.Grab(at); toolbar.Rebuild(); break;
+                case "pan": panAt = screen; break;   // the hand holds the page: nothing is drawn
                 case "type":
                     // the click chooses where the next line goes; a half-typed line is kept where it was
                     if (typePanel != null && typePanel.Typed.Trim().Length > 0) { Stage.CommitTyping(); typePanel.ClearText(); }
@@ -424,6 +502,11 @@ namespace PhanTrang
                     break;
                 case "eraser": Stage.EraseAt(Stage.ToPage(screen)); break;
                 case "image": if (Stage.Pictures.Dragging) Stage.Pictures.Drag(Stage.ToPage(screen), ShiftDown); break;
+                case "pan":
+                    // the page follows the hand (as far as it still covers the screen)
+                    if (Stage.Book.OnBoard && zoom.Pan(screen.X - panAt.X, screen.Y - panAt.Y)) CountGesture("zoom.pan");
+                    panAt = screen;
+                    break;
             }
         }
 
@@ -491,6 +574,7 @@ namespace PhanTrang
             WatchGate(now);
             CheckStuckButtons(now);
             if (!on) return;
+            FollowPage();
 
             // the board stays on the toolbar's monitor: it moves only when the bar is dropped on another one
             // (or its monitor was unplugged and the bar went back to the main one)
@@ -520,7 +604,7 @@ namespace PhanTrang
 
             bool drawing = Stage.IsDrawing;
             bool bypass = gate.BypassHeld;
-            bool wantWindowsPointer = !drawing && ((bypass && !Settings.InteractKeepsPointer) || overZone || offBoard || menuOpen || dialogOpen || MouseMode || Settings.Tool == "image");
+            bool wantWindowsPointer = !drawing && ((bypass && !Settings.InteractKeepsPointer) || overZone || offBoard || menuOpen || dialogOpen || MouseMode || Settings.Tool == "image" || Settings.Tool == "pan");
             if (wantWindowsPointer != windowsPointer)
             {
                 windowsPointer = wantWindowsPointer;

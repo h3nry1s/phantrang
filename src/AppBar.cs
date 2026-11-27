@@ -18,6 +18,9 @@ namespace PhanTrang
         public string Board = "none", BoardLabel = "Bảng", PageLabel = "1 / 1";
         /// <summary>" · Ctrl+…" after the tips, or "".</summary>
         public string BoardKey = "", ClearKey = "";
+        /// <summary>What is shown can be zoomed (a board page): − · % · + show, and the hand while zoomed in.</summary>
+        public bool Zoomable;
+        public float Zoom = 1;
     }
 
     /// <summary>
@@ -144,6 +147,7 @@ namespace PhanTrang
                     ? new ToolButton { Id = "next", Icon = "plus", Label = "Trang mới", Tip = s.HasInk ? "Thêm trang mới" : "Viết lên trang này rồi mới thêm trang", IconOnly = true, Group = "board", Off = !s.HasInk, Width = 36 }
                     : new ToolButton { Id = "next", Icon = "next", Label = "Trang sau", Tip = "Trang sau", IconOnly = true, Group = "board", Width = 36 });
             }
+            if (s.Zoomable) row.AddRange(ZoomButtons(s));
 
             if (!s.Full)
             {
@@ -155,6 +159,28 @@ namespace PhanTrang
             row.Add(ToolButton.Line());
             row.Add(Small("collapse", "collapse", "Thu gọn", "Thu gọn thanh công cụ"));
             row.Add(power);
+            return row;
+        }
+
+        /// <summary>The group of the zoom buttons (like the page buttons, they steer what is shown and are not counted as tools).</summary>
+        public const string ZoomGroup = "zoom";
+
+        /// <summary>
+        /// The zoom group, right after the page buttons: − · 150% · + (− off at 100 %, + off at 400 %, the % back to
+        /// 100 %), and «Kéo trang» (the hand) while zoomed in, for touch screens and pens that have no wheel.
+        /// </summary>
+        public static List<ToolButton> ZoomButtons(BarState s)
+        {
+            bool zoomed = s.Zoom > View.MinZoom + 1e-4f;
+            // narrow buttons; the divider keeps the tinted group off the green board chip
+            var row = new List<ToolButton>
+            {
+                ToolButton.Line(),
+                new ToolButton { Id = "zoom:out", Icon = "zoomout", Label = "Thu nhỏ", Tip = "Thu nhỏ · Ctrl+lăn chuột", IconOnly = true, Group = ZoomGroup, Off = !zoomed, Width = 32 },
+                new ToolButton { Id = "zoom:reset", Icon = "percent", Label = ZoomControl.Percent(s.Zoom), Tip = zoomed ? "100% · bấm để về cỡ thường" : null, TextOnly = true, Group = ZoomGroup, Width = 52 },
+                new ToolButton { Id = "zoom:in", Icon = "zoomin", Label = "Phóng to", Tip = "Phóng to · Ctrl+lăn chuột", IconOnly = true, Group = ZoomGroup, Off = s.Zoom >= View.MaxZoom - 1e-4f, Width = 32 },
+            };
+            if (zoomed) row.Add(new ToolButton { Id = "tool:pan", Icon = "hand", Label = "Kéo trang", Tip = "Kéo trang", IconOnly = true, Group = ZoomGroup, On = s.Tool == "pan", Width = 36 });
             return row;
         }
 
@@ -256,6 +282,7 @@ namespace PhanTrang
                 OnBoard = book.OnBoard, Board = Stage.Board, BoardLabel = Catalog.Label(Catalog.Boards, Stage.Board),
                 PageLabel = book.PageLabel, OnFirst = book.OnFirst, OnLast = book.OnLast,
                 BoardKey = WithKey(Settings.BoardKey), ClearKey = WithKey(Settings.ClearKey),
+                Zoomable = book.OnBoard, Zoom = book.OnBoard ? zoom.Zoom : 1,
             };
         }
 
@@ -325,6 +352,7 @@ namespace PhanTrang
         void SetTool(string tool)
         {
             if (tool != Settings.Tool) Usage.Count("tool." + tool);
+            if (tool == "pan" && Settings.Tool != "pan") toolBeforePan = Settings.Tool;
             if (WritingTools.Contains(tool)) Settings.WriteTool = tool;
             if (IsPen(tool)) penKind = tool;
             Settings.Tool = tool;
@@ -361,6 +389,7 @@ namespace PhanTrang
                 case "eraser": tip = new[] { new[] { "Kéo", "qua nét cần lau" }, new[] { "Ctrl+Z", "để lấy lại" } }; break;
                 case "image": tip = new[] { new[] { "Kéo ảnh", "để di chuyển" }, new[] { "Kéo nút tròn", "để xoay" }, new[] { "Kéo góc", "để phóng to" } }; break;
                 case "stamp": tip = new[] { new[] { "Bấm", "vào bài để đóng dấu" }, new[] { "Chọn dấu", "ở thanh bên dưới" } }; break;
+                case "pan": tip = new[] { new[] { "Kéo", "để dời trang" }, new[] { "Bấm số %", "để về 100%" } }; break;
                 default: return;
             }
             if (Settings.HintSeen(tool) >= 3) return;
@@ -386,6 +415,8 @@ namespace PhanTrang
                     return;
                 case "tool":
                     toolbar.CloseChoices();
+                    // the hand again: back to what was in hand before it
+                    if (arg == "pan" && Settings.Tool == "pan") { SetTool(toolBeforePan ?? "pointer"); return; }
                     // clicking the pen already in hand puts it down: back to the normal mouse, the ink stays
                     SetTool(IsPen(arg) && Settings.Tool == arg ? "mouse" : arg);
                     if (arg == "image" && !Stage.Current.Marks.OfType<PictureMark>().Any()) AddImage();   // nothing to arrange yet: pick one
@@ -411,6 +442,7 @@ namespace PhanTrang
                     }
                     return;
                 case "class": toolbar.CloseChoices(); ClassTool(arg); return;
+                case "zoom": ZoomButton(arg); return;
                 case "lesson":
                     if (arg == "new") NewLesson();
                     else if (arg == "pdf") ExportPdf();

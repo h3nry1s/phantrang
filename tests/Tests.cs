@@ -991,6 +991,178 @@ static class T
             Check(Toolbar.NaturalWidth(BarLayout.Bar(s), true) > w, "thanh gọn hẹp hơn thanh đầy đủ");
         });
 
+        // ---------------- zoom: the controls (Ctrl + wheel, − / % / +, the hand) ----------------
+
+        Console.WriteLine("\nZoom bảng: điều khiển");
+        Func<int, uint> wheelData = d => (uint)(ushort)(short)d << 16;
+        Run("Ctrl+lăn trên bảng khi đang bắt chuột: giữ lại, báo Wheel(delta, điểm); còn lại đi xuống chương trình bên dưới", () =>
+        {
+            var seen = new List<GateEvent>();
+            bool ctrl = true, shift = false, alt = false;
+            var gate = new ClickGate
+            {
+                Capturing = true, WheelZooms = true, CaptureArea = new RECT(0, 0, 1920, 1080), Holes = new[] { new RECT(0, 900, 1920, 1080) },
+                BypassProbe = () => alt, KeyProbe = vk => vk == Win32.Vk.Ctrl ? ctrl : vk == Win32.Vk.Shift && shift, Report = e => seen.Add(e),
+            };
+            Check(gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), wheelData(120)), "Ctrl+lăn trên bảng");
+            Eq(GateKind.Wheel, seen.Last().Kind, "loại"); Eq(120, seen.Last().Delta, "delta"); Eq(500, seen.Last().At.X, "x"); Check(seen.Last().Ctrl, "có Ctrl");
+            Check(gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), wheelData(-40)), "lăn nhỏ (bàn di) xuống");
+            Eq(-40, seen.Last().Delta, "delta âm");
+            Check(gate.Decide(ClickGate.WmMouseWheel, true, new POINT(500, 400), wheelData(120)), "bàn di bơm tin lăn: vẫn nhận");
+            int n = seen.Count;
+            Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 1000), wheelData(120)), "trên thanh công cụ (lỗ)");
+            Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(2500, 400), wheelData(120)), "màn hình kia");
+            Check(!gate.Decide(ClickGate.WmMouseHWheel, false, new POINT(500, 400), wheelData(120)), "Ctrl + lăn ngang");
+            alt = true; Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), wheelData(120)), "đang giữ Alt"); alt = false;
+            ctrl = false; Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), wheelData(120)), "không Ctrl, chưa phóng to"); ctrl = true;
+            gate.Capturing = false; Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), wheelData(120)), "không bắt chuột (Chuột, hộp thoại)"); gate.Capturing = true;
+            gate.WheelZooms = false; Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), wheelData(120)), "không ở trang bảng (slide)"); gate.WheelZooms = true;
+            Eq(n, seen.Count, "những lần đi xuống không báo gì");
+            // zoomed in: the plain wheel and Shift + wheel move the page
+            gate.WheelPans = true; ctrl = false;
+            Check(gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), wheelData(120)), "lăn thường khi đã phóng to");
+            Check(!seen.Last().Ctrl, "không Ctrl");
+            shift = true; Check(gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), wheelData(-120)), "Shift+lăn"); Check(seen.Last().Shift, "có Shift");
+            Check(gate.Decide(ClickGate.WmMouseHWheel, false, new POINT(500, 400), wheelData(120)), "lăn ngang"); Check(seen.Last().Sideways, "ngang");
+            Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(2500, 400), wheelData(120)), "màn hình kia vẫn đi xuống");        });
+        Run("Ctrl+lăn: một nấc nhân 1,25 quanh con trỏ, cộng dồn nấc nhỏ, giới hạn 100–400%", () =>
+        {
+            var v = new View(); v.SetSize(1280, 720);
+            var z = new ZoomControl(() => v);
+            var at = new PointF(900, 200);
+            var under = v.ToPage(at);
+            Check(z.Wheel(120, at), "lên một nấc");
+            Near(1.25, v.Zoom, 1e-6, "×1,25");
+            Near(under.X, v.ToPage(at).X, 1e-3, "điểm dưới con trỏ đứng yên x"); Near(under.Y, v.ToPage(at).Y, 1e-3, "y");
+            Eq("125%", z.Label, "nhãn");
+            Check(!z.Wheel(40, at) && !z.Wheel(40, at), "hai nấc nhỏ của bàn di chưa đủ một nấc");
+            Check(z.Wheel(40, at), "nấc nhỏ thứ ba: đủ một nấc");
+            Near(1.5625, v.Zoom, 1e-5, "×1,25 lần nữa");
+            Check(z.Wheel(-240, at), "xuống hai nấc");
+            Eq(1f, v.Zoom, "về đúng 100%");
+            Check(v.IsIdentity, "không dịch ở 100%");
+            Check(!z.Wheel(-120, at), "dưới 100%: không đổi");
+            Check(z.Wheel(120 * 20, at), "lăn thật nhanh");
+            Eq(View.MaxZoom, v.Zoom, "dừng ở 400%");
+            Check(!z.Wheel(120, at), "trên 400%: không đổi");
+            Eq(4f, ZoomControl.After(1, 7), "sau 7 nấc: 400%"); Eq(1f, ZoomControl.After(4, -7), "sau 7 nấc lùi: 100%");
+            Near(1.953125, ZoomControl.After(1, 3), 1e-6, "3 nấc");
+        });
+        Run("nút − · % · +: chỉ trên bảng; − tắt ở 100%, + tắt ở 400%; % về 100%; tay kéo chỉ khi đã phóng to", () =>
+        {
+            Func<float, string, BarState> zoomed = (zm, tool) => { var s = bar(true, tool); s.Zoomable = true; s.Zoom = zm; return s; };
+            Check(!buttonIds(BarLayout.Bar(bar(true, "draw"))).Any(id => id.StartsWith("zoom:")), "không trang zoom được: không có nút");
+            Check(!buttonIds(BarLayout.Bar(bar(false, "draw"))).Any(id => id.StartsWith("zoom:")), "ngoài bảng: không có nút");
+            var row = BarLayout.Bar(zoomed(1, "draw"));
+            var ids = buttonIds(row);
+            Eq("board prev page next zoom:out zoom:reset zoom:in extra", string.Join(" ", ids.Skip(ids.IndexOf("board")).Take(8)), "sau nút trang, trước «Thêm»");
+            Check(row.First(b => b.Id == "zoom:out").Off, "− tắt ở 100%");
+            Check(!row.First(b => b.Id == "zoom:in").Off, "+ bật");
+            Eq("100%", row.First(b => b.Id == "zoom:reset").Label, "nhãn 100%");
+            Check(!ids.Contains("tool:pan"), "100%: không có tay kéo");
+            row = BarLayout.Bar(zoomed(1.5f, "draw"));
+            Eq("150%", row.First(b => b.Id == "zoom:reset").Label, "nhãn 150%");
+            Eq("100% · bấm để về cỡ thường", row.First(b => b.Id == "zoom:reset").Tip, "tip");
+            Check(!row.First(b => b.Id == "zoom:out").Off && !row.First(b => b.Id == "zoom:in").Off, "giữa: bật cả hai");
+            var hand = row.First(b => b.Id == "tool:pan");
+            Eq("Kéo trang", hand.Tip, "tip tay kéo"); Check(!hand.On, "chưa cầm");
+            Check(BarLayout.Bar(zoomed(1.5f, "pan")).First(b => b.Id == "tool:pan").On, "đang cầm tay kéo");
+            Check(BarLayout.Bar(zoomed(4, "draw")).First(b => b.Id == "zoom:in").Off, "+ tắt ở 400%");
+            var full = zoomed(2, "draw"); full.Full = true;
+            Check(buttonIds(BarLayout.Bar(full)).Contains("zoom:reset"), "thanh Đầy đủ cũng có");
+            var collapsed = zoomed(2, "draw"); collapsed.Collapsed = true;
+            Check(!buttonIds(BarLayout.Bar(collapsed)).Any(id => id.StartsWith("zoom:")), "thu gọn: không có");
+            // the zoom group is like the page buttons: the twelve buttons of the compact bar stay twelve
+            Func<List<ToolButton>, int> tools = r => counted(r) - r.Count(b => b.Group == BarLayout.ZoomGroup);
+            Eq(12, tools(BarLayout.Bar(zoomed(2, "draw"))), "vẫn 12 nút ngoài nhóm trang và nhóm zoom");
+            var wide = zoomed(2.5f, "vanish"); wide.PageLabel = "12 / 12"; wide.BoardLabel = Catalog.Boards.Select(b => b[1]).OrderByDescending(l => l.Length).First();
+            // the bar shrinks itself to fit a narrow screen; on the board with the zoom group that stays mild
+            int w = Toolbar.NaturalWidth(BarLayout.Bar(wide), true), plain = Toolbar.NaturalWidth(BarLayout.Bar(bar(true, "vanish")), true);
+            Check(w - plain <= 200, "nhóm zoom rộng " + (w - plain) + " px");
+            Check(w <= 1440 - 24, "vừa màn 1440 px không phải thu nhỏ: " + w);
+            Check((1280 - 24) / (double)w >= 0.88, "màn 1280 px: thu nhỏ không quá 12%: " + w);
+        });
+        Run("về 100%: nút %, đổi trang/bài mới/tắt bảng; cùng trang thì giữ", () =>
+        {
+            var v = new View(); v.SetSize(1280, 720);
+            var z = new ZoomControl(() => v);
+            object page1 = new object(), page2 = new object();
+            z.Follow(page1);
+            Check(!z.Reset(), "đang 100%: không có gì để làm");
+            z.In(new PointF(640, 360)); z.Pan(-50, -30);
+            Check(z.Zoomed, "đã phóng to");
+            Check(!z.Follow(page1), "cùng trang (đổi màu bảng): giữ zoom");
+            Check(z.Zoomed, "vẫn phóng to");
+            Check(z.Follow(page2), "trang khác");
+            Check(v.IsIdentity, "trang khác: về 100%, không dịch");
+            z.In(new PointF(640, 360));
+            Check(z.Follow(null), "tắt bảng"); Check(v.IsIdentity, "tắt bảng: về 100%");
+            z.Follow(page1); z.In(new PointF(640, 360)); z.In(new PointF(640, 360));
+            Check(z.Reset(), "bấm %"); Check(v.IsIdentity, "% về đúng 100%"); Eq("100%", z.Label, "nhãn");
+            Check(!z.CanZoomOut && z.CanZoomIn, "− tắt, + bật");
+        });
+        Run("tay kéo và lăn thường dời trang đã phóng to (luôn phủ kín màn hình); ở 100% không dời", () =>
+        {
+            var v = new View(); v.SetSize(1280, 720);
+            var z = new ZoomControl(() => v);
+            Check(!z.Pan(-100, 0) && !z.WheelPan(-120, false, false), "100%: không dời");
+            v.ZoomAt(PointF.Empty, 2);
+            Check(z.Pan(-100, -60), "kéo tay");
+            Near(-100, v.PanX, 1e-4, "x"); Near(-60, v.PanY, 1e-4, "y");
+            Check(z.Pan(1e5f, 1e5f), "kéo quá"); Eq(0f, v.PanX, "mép trái"); Eq(0f, v.PanY, "mép trên");
+            Check(!z.Pan(50, 50), "đã ở mép: không đổi");
+            Check(z.WheelPan(-120, false, false), "lăn xuống một nấc");
+            Near(-720 * ZoomControl.PanPerNotch, v.PanY, 1e-3, "trang lên 1/8 màn hình");
+            Check(z.WheelPan(-120, false, true), "Shift+lăn"); Near(-720 * ZoomControl.PanPerNotch, v.PanX, 1e-3, "sang ngang");
+            Check(z.WheelPan(120, true, false), "lăn ngang sang phải");
+            Near(-2 * 720 * ZoomControl.PanPerNotch, v.PanX, 1e-3, "nhìn thêm bên phải");
+            // the hand draws nothing: nothing in it touches the marks
+            var sc = new Stage(); sc.RefH = 360; sc.Resize(640, 360); sc.SetBoard("green");
+            var zs = new ZoomControl(() => sc.View) { BeforeChange = sc.EndAll };
+            zs.In(new PointF(320, 180)); zs.Pan(-30, -20); sc.EndAll();
+            Eq(0, sc.Current.Marks.Count, "thả tay kéo: không có nét nào");
+        });
+        Run("đổi zoom khi đang giữ chuột vẽ: bỏ qua; nét dở được kết thúc trước khi đổi", () =>
+        {
+            var sc = new Stage(); sc.RefH = 360; sc.Resize(640, 360); sc.SetBoard("green");
+            bool held = true;
+            var z = new ZoomControl(() => sc.View) { Busy = () => held, BeforeChange = sc.EndAll };
+            sc.BeginStroke(sc.ToPage(new PointF(100, 100)), false);
+            sc.ExtendStroke(sc.ToPage(new PointF(160, 120)));
+            int before = sc.View.Version;
+            Check(!z.Wheel(120, new PointF(160, 120)) && !z.In(new PointF(320, 180)) && !z.Pan(-10, 0), "giữ chuột: không đổi");
+            Eq(before, sc.View.Version, "phép nhìn không đổi giữa nét");
+            Check(sc.IsDrawing, "nét vẫn đang vẽ");
+            Check(!z.Wheel(120, new PointF(160, 120)), "nấc lăn lúc giữ không dồn lại");
+            held = false;
+            Check(!z.Wheel(60, new PointF(160, 120)), "nửa nấc sau khi buông: chưa đủ (nấc lúc giữ đã bỏ)");
+            // a line left half drawn (the release was lost) is finished where it was before the view moves
+            Check(z.In(new PointF(320, 180)), "buông rồi: phóng to được");
+            Check(!sc.IsDrawing, "nét dở đã kết thúc trước khi đổi");
+            var pen = (PenMark)sc.Current.Marks.Single();
+            Near(160, pen.Pts.Last().X, 1e-3, "nét giữ nguyên chỗ trên trang");
+        });
+        Run("đổi Gọn ↔ Đầy đủ khi hàng «Thêm» đang mở: hàng đóng lại, hàng con dời lên nút của nó", () =>
+        {
+            var compact = BarLayout.Bar(bar(true, "draw"));
+            var fullState = bar(true, "draw"); fullState.Full = true;
+            var full = BarLayout.Bar(fullState);
+            Eq("extra", Toolbar.OwnerIn("extra", compact, BarLayout.ParentOf), "Gọn: «Thêm» mở trên nút của nó");
+            Eq(null, Toolbar.OwnerIn("extra", full, BarLayout.ParentOf), "Đầy đủ: không còn nút «Thêm» → đóng");
+            Eq("extra", Toolbar.OwnerIn("tool:shape", compact, BarLayout.ParentOf), "Gọn: Hình mở trên «Thêm»");
+            Eq("tool:shape", Toolbar.OwnerIn("tool:shape", full, BarLayout.ParentOf), "Đầy đủ: Hình dời lên nút Hình");
+            Eq("class", Toolbar.OwnerIn("class", full, BarLayout.ParentOf), "Đầy đủ: Lớp học");
+            Eq("extra", Toolbar.OwnerIn("class", compact, BarLayout.ParentOf), "về Gọn: Lớp học dời lên «Thêm»");
+            Eq("board", Toolbar.OwnerIn("lesson", full, BarLayout.ParentOf), "Bài giảng vẫn dưới nút Bảng");
+            Eq(null, Toolbar.OwnerIn("color", BarLayout.Bar(bar(true, "pointer")), BarLayout.ParentOf), "chế độ Chỉ không có Màu → đóng");
+        });
+        Run("zoom: khoá đếm zoom.wheel, zoom.button, zoom.pan qua được bộ lọc", () =>
+        {
+            var keys = new[] { "zoom.wheel", "zoom.button", "zoom.pan", "tool.pan" };
+            string json = Usage.Payload("id", "1", "store", "10", keys.ToDictionary(k => k, k => 1));
+            foreach (var k in keys) Check(json.Contains("\"" + k + "\":1"), k + " qua được bộ lọc khoá");
+        });
+
         // ---------------- «Cập nhật»: the Microsoft Store ----------------
 
         Console.WriteLine("\nCập nhật từ Microsoft Store");

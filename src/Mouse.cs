@@ -1,11 +1,12 @@
 using System;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
 namespace PhanTrang
 {
-    public enum GateKind { Move, Down, Up, BypassDown, BypassUp }
+    public enum GateKind { Move, Down, Up, BypassDown, BypassUp, Wheel }
 
     /// <summary>One mouse event as seen by the gate. Button: 0 = left, 1 = right.</summary>
     public struct GateEvent
@@ -13,6 +14,10 @@ namespace PhanTrang
         public GateKind Kind;
         public int Button;
         public POINT At;
+        /// <summary>Wheel only: the turn (120 = one notch; positive = away from the teacher, or tilted right), whether it
+        /// was the sideways wheel, and whether Ctrl / Shift were held.</summary>
+        public int Delta;
+        public bool Sideways, Ctrl, Shift;
     }
 
     /// <summary>
@@ -25,12 +30,17 @@ namespace PhanTrang
     {
         const int WH_MOUSE_LL = 14;
         const uint LLMHF_INJECTED = 1;
+        public const int WmMouseWheel = 0x020A, WmMouseHWheel = 0x020E;
 
         public volatile bool Capturing;
         public volatile RECT[] Holes = new RECT[0];
         /// <summary>More holes of any shape (the geometry instruments). Called on the hook thread: must be quick and thread-safe.</summary>
         public volatile Func<int, int, bool> HoleTest;
         public volatile int BypassKey = Win32.Vk.Alt;
+        /// <summary>A board page is showing: Ctrl + wheel on the board's monitor zooms it instead of reaching the program underneath.</summary>
+        public volatile bool WheelZooms;
+        /// <summary>The page is zoomed in: the plain wheel (also Shift + wheel and the sideways wheel) moves it instead.</summary>
+        public volatile bool WheelPans;
         public Action<GateEvent> Report;
         volatile RECT[] area = { new RECT() };   // a one-item array, so the hook thread always reads a whole RECT
 
@@ -54,6 +64,9 @@ namespace PhanTrang
         /// <summary>For the self-tests: replaces the real keyboard when asking whether the bypass key is held.</summary>
         public Func<bool> BypassProbe;
         public bool BypassHeld { get { var probe = BypassProbe; return probe != null ? probe() : Win32.KeyDown(BypassKey); } }
+        /// <summary>For the self-tests: replaces the real keyboard when asking whether Ctrl or Shift (a Win32.Vk code) is held.</summary>
+        public Func<int, bool> KeyProbe;
+        bool Held(int vk) { var probe = KeyProbe; return probe != null ? probe(vk) : Win32.KeyDown(vk); }
 
         /// <summary>Seconds since Windows last called the hook (mouse moves call it constantly).</summary>
         public double SilentFor { get { return (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastCallTicks)) / (double)TimeSpan.TicksPerSecond; } }
@@ -134,7 +147,7 @@ namespace PhanTrang
             {
                 Interlocked.Exchange(ref lastCallTicks, DateTime.UtcNow.Ticks);
                 var data = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
-                if (Decide(wParam.ToInt32(), (data.flags & LLMHF_INJECTED) != 0, data.pt)) return new IntPtr(1);
+                if (Decide(wParam.ToInt32(), (data.flags & LLMHF_INJECTED) != 0, data.pt, data.mouseData)) return new IntPtr(1);
             }
             return Win32.CallNextHookEx(handle, code, wParam, lParam);
         }
@@ -144,8 +157,12 @@ namespace PhanTrang
         /// not reach the program underneath. A press we keep always has its release kept and reported too, wherever
         /// the mouse is by then. Public for the self-tests.
         /// </summary>
-        public bool Decide(int msg, bool injected, POINT pt)
+        public bool Decide(int msg, bool injected, POINT pt) { return Decide(msg, injected, pt, 0); }
+
+        /// <summary>As above; mouseData carries the wheel's turn in its high word.</summary>
+        public bool Decide(int msg, bool injected, POINT pt, uint mouseData)
         {
+            if (msg == WmMouseWheel || msg == WmMouseHWheel) return Wheel(msg == WmMouseHWheel, (short)(mouseData >> 16), pt);
             int button = msg == Win32.Wm.LButtonDown || msg == Win32.Wm.LButtonUp ? 0
                        : msg == Win32.Wm.RButtonDown || msg == Win32.Wm.RButtonUp ? 1 : -1;
             bool down = msg == Win32.Wm.LButtonDown || msg == Win32.Wm.RButtonDown;
@@ -179,6 +196,135 @@ namespace PhanTrang
                 if (was == 2) Send(GateKind.BypassUp, button, pt);
             }
             return false;
+        }
+
+        /// <summary>
+        /// The wheel: kept (and reported) only on the board's monitor, away from the holes and without the bypass key:
+        /// Ctrl + wheel while a page can be zoomed, the plain or Shift wheel while it is zoomed in. Anything else, and
+        /// every wheel turn on another monitor, reaches the program underneath as before. A wheel that a touchpad
+        /// driver injects is taken like a real one.
+        /// </summary>
+        bool Wheel(bool sideways, int delta, POINT pt)
+        {
+            if (!Capturing || delta == 0 || !BoardScreen.Owns(CaptureArea, pt.X, pt.Y) || InHole(pt) || BypassHeld) return false;
+            bool ctrl = Held(Win32.Vk.Ctrl), shift = Held(Win32.Vk.Shift);
+            if (!(ctrl ? WheelZooms && !sideways : WheelPans)) return false;
+            var r = Report;
+            if (r != null)
+                try { r(new GateEvent { Kind = GateKind.Wheel, Button = -1, At = pt, Delta = delta, Sideways = sideways, Ctrl = ctrl, Shift = shift }); }
+                catch (Exception) { }
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// What the zoom controls do to a <see cref="View"/>: Ctrl + wheel (added up until a whole notch, so a touchpad that
+    /// sends small turns zooms as much as a mouse), − / + around a point, the % button back to 100 %, and moving the
+    /// page (the plain wheel, the hand tool). Not tied to the board: whatever view <see cref="Target"/> gives is
+    /// steered. Nothing changes in the middle of a line being drawn (<see cref="Busy"/>), and whatever is still being
+    /// drawn is ended first (<see cref="BeforeChange"/>), so a stroke never jumps.
+    /// </summary>
+    public sealed class ZoomControl
+    {
+        /// <summary>One notch of the wheel, one press of − / +.</summary>
+        public const float Step = 1.25f;
+        public const int Notch = 120;
+        /// <summary>One notch of the plain wheel moves the page this share of the screen's height.</summary>
+        public const float PanPerNotch = 0.125f;
+
+        int rest;          // wheel turn not yet worth a whole notch
+        object shown;      // the page the zoom belongs to
+
+        public Func<View> Target;
+        /// <summary>True while the mouse is held down drawing: the view stays as it is.</summary>
+        public Func<bool> Busy;
+        public Action BeforeChange;
+
+        public ZoomControl(Func<View> target) { Target = target; }
+
+        View V { get { return Target == null ? null : Target(); } }
+        public float Zoom { get { var v = V; return v == null ? 1 : v.Zoom; } }
+        public bool Zoomed { get { return Zoom > View.MinZoom + 1e-4f; } }
+        public bool CanZoomIn { get { return Zoom < View.MaxZoom - 1e-4f; } }
+        public bool CanZoomOut { get { return Zoomed; } }
+        /// <summary>The zoom as the % button shows it ("150%").</summary>
+        public string Label { get { return Percent(Zoom); } }
+
+        public static string Percent(float zoom) { return ((int)Math.Round(zoom * 100)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%"; }
+
+        /// <summary>The zoom after 'notches' wheel notches (or presses of + / −) from 'zoom', kept within 100–400 %.</summary>
+        public static float After(float zoom, int notches)
+        {
+            double z = zoom * Math.Pow(Step, notches);
+            if (Math.Abs(z - Math.Round(z)) < 1e-4) z = Math.Round(z);   // 1.25 × 0.8 is 1, not 0.99999
+            return (float)Math.Max(View.MinZoom, Math.Min(View.MaxZoom, z));
+        }
+
+        bool Change(Action a)
+        {
+            var v = V;
+            if (v == null || (Busy != null && Busy())) return false;
+            int before = v.Version;
+            if (BeforeChange != null) BeforeChange();
+            a();
+            return v.Version != before;
+        }
+
+        bool ZoomBy(int notches, PointF at)
+        {
+            var v = V;
+            if (v == null) return false;
+            float want = After(v.Zoom, notches);
+            if (want == v.Zoom) return false;
+            return Change(() => v.ZoomAt(at, want / v.Zoom));
+        }
+
+        /// <summary>Ctrl + wheel at 'at' (a screen point): zooms by whole notches, the point under the mouse stays put. True when the view changed.</summary>
+        public bool Wheel(int delta, PointF at)
+        {
+            if (Busy != null && Busy()) { rest = 0; return false; }
+            rest += delta;
+            int notches = rest / Notch;
+            if (notches == 0) return false;
+            rest -= notches * Notch;
+            return ZoomBy(notches, at);
+        }
+
+        public bool In(PointF centre) { return ZoomBy(1, centre); }
+        public bool Out(PointF centre) { return ZoomBy(-1, centre); }
+        /// <summary>Back to 100 %.</summary>
+        public bool Reset() { var v = V; return v != null && !v.IsIdentity && Change(v.Reset); }
+
+        /// <summary>Moves the page by (dx, dy) screen pixels (the hand tool), as far as it still covers the screen.</summary>
+        public bool Pan(float dx, float dy) { var v = V; return v != null && Change(() => v.PanBy(dx, dy)); }
+
+        /// <summary>
+        /// The plain wheel while zoomed in: turning it away moves the page down (to see what is above), Shift or the
+        /// sideways wheel moves it sideways. A small turn moves a little, so a touchpad scrolls smoothly.
+        /// </summary>
+        public bool WheelPan(int delta, bool sideways, bool shift)
+        {
+            var v = V;
+            if (v == null || !Zoomed) return false;
+            float px = delta / (float)Notch * PanPerNotch * v.H;
+            if (sideways) return Pan(-px, 0);   // tilted right: see more on the right
+            return shift ? Pan(px, 0) : Pan(0, px);
+        }
+
+        /// <summary>
+        /// Called with the page being shown (null when none can be zoomed). Another page, a new lesson, the board
+        /// switched off: back to 100 % (the zoom belongs to this look at this page and is never saved). True when it reset.
+        /// </summary>
+        public bool Follow(object page)
+        {
+            if (ReferenceEquals(page, shown)) return false;
+            shown = page;
+            rest = 0;
+            var v = V;
+            if (v == null || v.IsIdentity) return false;
+            if (BeforeChange != null) BeforeChange();
+            v.Reset();
+            return true;
         }
     }
 

@@ -227,6 +227,22 @@ namespace PhanTrang
                         g.DrawLines(pen, new[] { P(7, 10), P(12, 15), P(17, 10) });
                         g.DrawLines(pen, new[] { P(5, 16), P(5, 20), P(19, 20), P(19, 16) });
                         break;
+                    case "zoomin":
+                    case "zoomout":
+                        // a magnifying glass with + or − in the lens
+                        g.DrawEllipse(pen, r.Left + 3 * u, r.Top + 3 * u, 13 * u, 13 * u);
+                        g.DrawLine(pen, P(14.5f, 14.5f), P(20.5f, 20.5f));
+                        g.DrawLine(pen, P(6.5f, 9.5f), P(12.5f, 9.5f));
+                        if (kind == "zoomin") g.DrawLine(pen, P(9.5f, 6.5f), P(9.5f, 12.5f));
+                        break;
+                    case "hand":
+                        // «Kéo trang»: an open hand, four fingers and a thumb
+                        foreach (var f in new[] { new[] { 7f, 9f }, new[] { 10.5f, 5f }, new[] { 14f, 5.5f }, new[] { 17.5f, 8.5f } })
+                            g.DrawLine(pen, P(f[0], f[1]), P(f[0], 13));
+                        g.DrawLines(pen, new[] { P(7, 13), P(7, 15), P(4.5f, 12.5f) });
+                        g.DrawBezier(pen, P(7, 15), P(8, 19.5f), P(10, 21), P(13, 21));
+                        g.DrawBezier(pen, P(13, 21), P(16.5f, 21), P(17.5f, 18), P(17.5f, 13));
+                        break;
                     case "collapse": g.DrawLines(pen, new[] { P(6, 9), P(12, 15), P(18, 9) }); break;
                     case "expand": g.DrawLines(pen, new[] { P(6, 15), P(12, 9), P(18, 15) }); break;
                     case "exit":

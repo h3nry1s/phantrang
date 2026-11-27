@@ -26,7 +26,9 @@ namespace PhanTrang
         /// <summary>Icon and text side by side (mode tabs, the board chip) instead of text under the icon.</summary>
         public bool Inline;
         public bool IconOnly;
-        /// <summary>Neighbouring buttons with the same group share a background: "modes" (tinted) or "board" (green chip).</summary>
+        /// <summary>Just its label in bold, like the page counter, but it can be pressed (the zoom's "150%").</summary>
+        public bool TextOnly;
+        /// <summary>Neighbouring buttons with the same group share a background: "board" (green chip), any other (tinted).</summary>
         public string Group;
         /// <summary>Width at 100 % scale when not the standard one.</summary>
         public int Width;
@@ -405,6 +407,8 @@ namespace PhanTrang
         {
             if (MainButtons == null) return;
             main.Buttons = MainButtons();
+            // a row whose button left the bar closes; one whose tool now has its own button moves above it
+            if (openChoices != null && Owner(openChoices) == null) openChoices = null;
             choices.Buttons = openChoices != null && ChoiceButtons != null ? ChoiceButtons(openChoices) : new List<ToolButton>();
             if (choices.Buttons.Count == 0) openChoices = null;
 
@@ -521,10 +525,16 @@ namespace PhanTrang
         bool Hovering(Row row, int i, bool chevron) { return hover != null && hover.Row == row && hover.Index == i && hover.Chevron == chevron; }
 
         /// <summary>The bar button a row of choices belongs to: its own, else the nearest parent that is on the bar.</summary>
-        string Owner(string choices)
+        string Owner(string choices) { return OwnerIn(choices, main.Buttons, ChoiceParent); }
+
+        /// <summary>
+        /// The button of 'bar' a row of choices opens above: its own, else the nearest parent on the bar; null when
+        /// neither is there (the bar changed under the open row, e.g. «Thêm» open and the bar switched to Đầy đủ).
+        /// </summary>
+        public static string OwnerIn(string choices, IList<ToolButton> bar, Func<string, string> parent)
         {
-            for (string id = choices; id != null; id = ChoiceParent == null ? null : ChoiceParent(id))
-                if (main.Buttons.Any(b => b.Id == id)) return id;
+            for (string id = choices; id != null; id = parent == null ? null : parent(id))
+                if (bar.Any(b => b.Id == id)) return id;
             return null;
         }
 
@@ -605,7 +615,7 @@ namespace PhanTrang
             using (var centred = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             using (var text = new SolidBrush(ink))
             {
-                if (b.Icon == "page")   // the page counter is text only
+                if (b.Icon == "page" || b.TextOnly)   // the page counter and the zoom % are text only
                 {
                     using (var f = Fonts.Get("uiBold", (float)Math.Round(15 * k))) g.DrawString(b.Label, f, text, r, centred);
                     return;
