@@ -1068,6 +1068,72 @@ static class T
             Near(100, pen.Pts[0].X, 0.5, "mở lại: nét ở toạ độ trang"); Near(100, pen.Pts[0].Y, 0.5, "y");
         });
 
+
+        // ---- toolbar on its own monitor (YC-003) ----
+        Func<int, int, int, int, double, ScreenInfo> mon = (l, t, r, b, sc) => new ScreenInfo { Bounds = new RECT(l, t, r, b), Work = new RECT(l, t, r, b - 40), Scale = sc };
+        var mainMon = mon(0, 0, 1920, 1080, 1);              // the main monitor (at 0,0)
+        var leftMon = mon(-2560, -360, 0, 1080, 1.5);        // a projector left of and higher than the main one, 150 %
+        var rightMon = mon(1920, 0, 3200, 800, 1);
+        var three = new[] { mainMon, leftMon, rightMon };
+        Func<int, int, ScreenInfo> at3 = (x, y) => BarPlace.Nearest(three, x, y);
+        Run("thanh công cụ: khoá màn hình lưu và đọc lại được (cả toạ độ âm)", () =>
+        {
+            Eq("-2560,-360,0,1080", BarPlace.Key(leftMon.Bounds), "khoá");
+            RECT r;
+            Check(BarPlace.TryParse(BarPlace.Key(leftMon.Bounds), out r) && r.SameAs(leftMon.Bounds), "đọc lại khoá âm");
+            Check(BarPlace.TryParse(" 1920, 0, 3200 ,800", out r) && r.SameAs(rightMon.Bounds), "có dấu cách");
+            foreach (var bad in new[] { null, "", "1,2,3", "a,b,c,d", "10,0,5,100", "0,0,100,0" })
+                Check(!BarPlace.TryParse(bad, out r), "khoá hỏng: " + bad);
+        });
+        Run("thanh công cụ: thả ở đâu thì thuộc màn hình đó (Nearest như MonitorFromPoint)", () =>
+        {
+            Check(at3(2500, 400).Bounds.SameAs(rightMon.Bounds), "giữa màn hình phải");
+            Check(at3(-1000, -200).Bounds.SameAs(leftMon.Bounds), "màn hình trái, toạ độ âm");
+            Check(at3(-1, 0).Bounds.SameAs(leftMon.Bounds), "mép ranh giới trái");
+            Check(at3(0, 0).Bounds.SameAs(mainMon.Bounds), "gốc toạ độ = màn hình chính");
+            Check(at3(2500, 900).Bounds.SameAs(rightMon.Bounds), "dưới màn hình phải thấp hơn: gần nhất");
+        });
+        Run("thanh công cụ: màn hình đã lưu còn cắm thì về đúng màn hình đó, tháo thì về màn hình chính", () =>
+        {
+            Check(BarPlace.Find(leftMon.Bounds, at3).Bounds.SameAs(leftMon.Bounds), "còn cắm");
+            Check(BarPlace.Find(rightMon.Bounds, at3).Bounds.SameAs(rightMon.Bounds), "còn cắm (phải)");
+            var two = new[] { mainMon, rightMon };   // the projector was unplugged
+            Func<int, int, ScreenInfo> at2 = (x, y) => BarPlace.Nearest(two, x, y);
+            Check(BarPlace.Find(leftMon.Bounds, at2).Bounds.SameAs(mainMon.Bounds), "đã tháo → màn hình chính");
+            Check(!BarPlace.SavedOn(BarPlace.Key(leftMon.Bounds), mainMon.Bounds), "vị trí của màn hình đã tháo không áp lên màn hình chính (giữa-đáy)");
+            // the main monitor itself unplugged and another one became main (now at 0,0)
+            var only = new[] { mon(0, 0, 1280, 720, 1) };
+            Check(BarPlace.Find(rightMon.Bounds, (x, y) => BarPlace.Nearest(only, x, y)).Bounds.SameAs(only[0].Bounds), "chỉ còn một màn hình");
+            // the same monitor at another resolution keeps the bar and its saved place
+            var bigger = mon(1920, 0, 4480, 1440, 1.25);
+            var res = new[] { mainMon, leftMon, bigger };
+            Check(BarPlace.Find(rightMon.Bounds, (x, y) => BarPlace.Nearest(res, x, y)).Bounds.SameAs(bigger.Bounds), "đổi độ phân giải: vẫn màn hình đó");
+            Check(BarPlace.SavedOn(BarPlace.Key(rightMon.Bounds), bigger.Bounds), "đổi độ phân giải: giữ vị trí");
+            Check(BarPlace.SavedOn("", mainMon.Bounds) && BarPlace.SavedOn(null, leftMon.Bounds), "cài đặt cũ chưa có khoá: giữ vị trí");
+        });
+        Run("thanh công cụ: kéo qua ranh giới không bị kẹp ở mép màn hình cũ", () =>
+        {
+            // a bar 900 px wide whose tray fills the buffer, dragged from the main monitor to the left one
+            int w = 900, start = 500, dx = -1600;
+            int onMain = BarPlace.Clamp(start + dx, mainMon.Work.Left, mainMon.Work.Right, 0, w);
+            Eq(4, onMain, "cách cũ (kẹp trong màn hình cũ)");
+            int onLeft = BarPlace.Clamp(start + dx, leftMon.Work.Left, leftMon.Work.Right, 0, w);
+            Eq(-1100, onLeft, "theo con trỏ sang màn hình trái");
+            Eq(-2556, BarPlace.Clamp(-9000, leftMon.Work.Left, leftMon.Work.Right, 0, w), "mép trái màn hình âm");
+            Eq(-4 - w, BarPlace.Clamp(5000, leftMon.Work.Left, leftMon.Work.Right, 0, w), "mép phải màn hình âm");
+        });
+        Run("thanh công cụ: DPI khác nhau, tay cầm vẫn dưới con trỏ và vị trí lưu nằm trong màn hình", () =>
+        {
+            // grabbed 300 px right of the bar's left edge at 100 %; dropped on the 150 % monitor the bar is 1.5× wider
+            Eq(-1000 - 450, BarPlace.Regrip(-1000, -1300, 1, 1.5), "tay cầm giữ đúng tỉ lệ");
+            Eq(-1300, BarPlace.Regrip(-1000, -1300, 1, 1), "cùng DPI: không đổi");
+            Eq(-1300, BarPlace.Regrip(-1000, -1300, 0, 1.5), "k cũ hỏng: không đổi");
+            Near(-0.25, BarPlace.Ratio(-640, 2560), 1e-9, "tỉ lệ dịch");
+            Near(1, BarPlace.Ratio(9000, 2560), 1e-9, "tỉ lệ kẹp ≤ 1");
+            Near(0, BarPlace.Ratio(10, 0), 1e-9, "vùng rỗng");
+            Check(!BarPlace.Same(leftMon, mon(-2560, -360, 0, 1080, 1)), "cùng khung khác DPI là khác");
+            Check(BarPlace.Same(leftMon, mon(-2560, -360, 0, 1080, 1.5)), "giống hệt");
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);

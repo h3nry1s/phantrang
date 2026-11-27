@@ -237,7 +237,7 @@ namespace PhanTrang
             work = screen.Work; screenScale = screen.Scale;
             layer.Cover(screen.Bounds);
             ApplySettings();
-            toolbar.Place(work, screenScale);
+            toolbar.Follow(screen);
             layer.Show();
             toolbar.Show();
             showBarUntil = Now + 3;
@@ -488,7 +488,7 @@ namespace PhanTrang
                 RefreshTyping();
                 showBarUntil = Math.Max(showBarUntil, now + 1.5);
             }
-            toolbar.Place(work, screenScale);
+            toolbar.Follow(screen);
 
             var zones = Zones(now);
             bool overZone = zones.Any(z => z.Contains(p.X, p.Y));

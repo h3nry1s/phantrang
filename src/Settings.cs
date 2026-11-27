@@ -223,6 +223,8 @@ namespace PhanTrang
         /// </summary>
         public static double ToolbarShiftX { get { return Number("toolbarX", 0, -1, 1); } set { Put("toolbarX", value.ToString("0.####", CultureInfo.InvariantCulture), false); } }
         public static double ToolbarShiftY { get { return Number("toolbarY", 0, -1, 0); } set { Put("toolbarY", value.ToString("0.####", CultureInfo.InvariantCulture), false); } }
+        /// <summary>The monitor the toolbar was dropped on ("left,top,right,bottom", see BarPlace.Key); the shift above is for that monitor. Empty: the mouse's monitor.</summary>
+        public static string ToolbarScreen { get { return Text("toolbarScreen", ""); } set { Put("toolbarScreen", value ?? "", false); } }
 
         /// <summary>The typing panel's place (fraction of the work area for its top left corner; negative = automatic) and size.</summary>
         public static double TypePanelX { get { return Number("typeX", -1, -1, 1); } set { Put("typeX", value.ToString("0.####", CultureInfo.InvariantCulture), false); } }
@@ -259,7 +261,7 @@ namespace PhanTrang
 
         public static void ResetPlaces()
         {
-            foreach (var key in new[] { "toolbarX", "toolbarY", "typeX", "typeY", "typeSize" }) store.Remove(key);
+            foreach (var key in new[] { "toolbarX", "toolbarY", "toolbarScreen", "typeX", "typeY", "typeSize" }) store.Remove(key);
             Write();
             if (Changed != null) Changed();
         }

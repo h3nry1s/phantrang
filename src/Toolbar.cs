@@ -98,6 +98,8 @@ namespace PhanTrang
         readonly GlassWindow glass = new GlassWindow(false);
         PixelBuffer buf;
         RECT work;
+        ScreenInfo monitor;                      // the bar's own monitor: chosen by the bar (where it was dropped), not by the mouse
+        bool hasMonitor;
         double dpiScale = 1, k = 1;              // k = dpiScale, shrunk if the bar would not fit the screen
         readonly Row main = new Row(), choices = new Row { IsChoices = true };
         string openChoices;
@@ -115,7 +117,8 @@ namespace PhanTrang
         // dragging the bar by its grip (or any empty part of the tray)
         bool dragging, dragMoved;
         POINT dragFrom;
-        int dragBaseX, dragBaseY;
+        int dragBaseX, dragBaseY;    // where the bar was on screen when the drag began
+        int dragX, dragY;            // where it is now while it follows the mouse, maybe onto another monitor
         int shiftX, shiftY;          // pixels from the usual place, from the settings
         bool shiftLoaded;
 
@@ -163,10 +166,9 @@ namespace PhanTrang
         {
             get
             {
-                int x = HomeLeft + shiftX;
+                if (dragging && dragMoved) return dragX;
                 var v = Visible;
-                x = Math.Min(x, work.Right - v.Right - 4);
-                return Math.Max(x, work.Left - v.Left + 4);
+                return BarPlace.Clamp(HomeLeft + shiftX, work.Left, work.Right, v.Left, v.Right);
             }
         }
 
@@ -174,10 +176,9 @@ namespace PhanTrang
         {
             get
             {
-                int y = HomeTop + shiftY;
+                if (dragging && dragMoved) return dragY;
                 var v = Visible;
-                y = Math.Min(y, work.Bottom - v.Bottom - 4);
-                return Math.Max(y, work.Top - v.Top + 4);
+                return BarPlace.Clamp(HomeTop + shiftY, work.Top, work.Bottom, v.Top, v.Bottom);
             }
         }
 
@@ -187,10 +188,12 @@ namespace PhanTrang
         public bool Revealed { get { return wantOpacity >= 0.99; } }
         public bool Dragging { get { return dragging; } }
 
+        /// <summary>The saved place if it was saved on this monitor (or before monitors were remembered), else the usual place.</summary>
         void LoadShift()
         {
-            shiftX = (int)Math.Round(Settings.ToolbarShiftX * work.Width);
-            shiftY = (int)Math.Round(Settings.ToolbarShiftY * work.Height);
+            bool mine = BarPlace.SavedOn(Settings.ToolbarScreen, monitor.Bounds);
+            shiftX = mine ? (int)Math.Round(Settings.ToolbarShiftX * work.Width) : 0;
+            shiftY = mine ? (int)Math.Round(Settings.ToolbarShiftY * work.Height) : 0;
             shiftLoaded = true;
         }
 
@@ -202,8 +205,8 @@ namespace PhanTrang
             dragging = true;
             dragMoved = false;
             dragFrom = Win32.CursorPos();
-            dragBaseX = Left - HomeLeft;   // start from where it really is (it may be held in by the screen edge)
-            dragBaseY = Top - HomeTop;
+            dragBaseX = Left;   // start from where it really is (it may be held in by the screen edge)
+            dragBaseY = Top;
             SetCapture(glass.Handle);   // the release comes back here even if the mouse has left the bar by then
         }
 
@@ -215,9 +218,12 @@ namespace PhanTrang
             var p = Win32.CursorPos();
             int dx = p.X - dragFrom.X, dy = p.Y - dragFrom.Y;
             if (!dragMoved && dx * dx + dy * dy < 9) return;
+            // held inside the monitor under the mouse, so the bar crosses to the next monitor together with the mouse
+            var under = Win32.ScreenAt(p.X, p.Y).Work;
+            var v = Visible;
+            dragX = BarPlace.Clamp(dragBaseX + dx, under.Left, under.Right, v.Left, v.Right);
+            dragY = BarPlace.Clamp(dragBaseY + dy, under.Top, under.Bottom, v.Top, v.Bottom);
             dragMoved = true;
-            shiftX = dragBaseX + dx;
-            shiftY = dragBaseY + dy;
             if (onScreen) Present();
         }
 
@@ -228,10 +234,26 @@ namespace PhanTrang
             dragging = false;
             ReleaseCapture();
             if (!dragMoved || buf == null) return;
-            shiftX = Left - HomeLeft;
+            // dropped: the bar now belongs to the monitor under the mouse (redrawn for its DPI if that differs)
+            var p = Win32.CursorPos();
+            var target = Win32.ScreenAt(p.X, p.Y);
+            int x = dragX, y = dragY;
+            if (!BarPlace.Same(target, monitor))
+            {
+                double oldK = k;
+                Use(target);
+                Rebuild();
+                x = BarPlace.Regrip(p.X, dragX, oldK, k);   // the grip stays under the mouse when the bar changes size
+                y = BarPlace.Regrip(p.Y, dragY, oldK, k);
+            }
+            shiftX = x - HomeLeft;
+            shiftY = y - HomeTop;
+            shiftX = Left - HomeLeft;   // held in by the edges of the work area
             shiftY = Top - HomeTop;
-            Settings.ToolbarShiftX = work.Width > 0 ? shiftX / (double)work.Width : 0;
-            Settings.ToolbarShiftY = work.Height > 0 ? Math.Min(0, shiftY / (double)work.Height) : 0;
+            Settings.ToolbarScreen = BarPlace.Key(monitor.Bounds);
+            Settings.ToolbarShiftX = BarPlace.Ratio(shiftX, work.Width);
+            Settings.ToolbarShiftY = Math.Min(0, BarPlace.Ratio(shiftY, work.Height));
+            if (onScreen) Present();
         }
 
         RECT OnScreen(Rectangle r) { return new RECT(Left + r.Left, Top + r.Top, Left + r.Right, Top + r.Bottom); }
@@ -279,13 +301,34 @@ namespace PhanTrang
         /// <summary>A one-line tip after switching tools: pairs of (bold, plain) text.</summary>
         public void Coach(string[][] parts) { coachText = parts; coach.Start(); Rebuild(); }
 
-        public void Place(RECT workArea, double scale)
+        /// <summary>
+        /// Keeps the bar on its own monitor whatever the mouse does (called every frame): the one it was dropped on
+        /// (remembered across restarts), the mouse's one at first if none was saved yet; back to the main monitor,
+        /// bottom centre, when that monitor is unplugged. Follows resolution, taskbar and DPI changes of that monitor.
+        /// </summary>
+        public void Follow(ScreenInfo mouseScreen)
         {
-            if (buf != null && shiftLoaded && workArea.SameAs(work) && Math.Abs(scale - dpiScale) < 0.01) return;
-            work = workArea;
-            dpiScale = scale;
+            if (dragging) return;
+            RECT saved;
+            ScreenInfo s;
+            if (hasMonitor) s = BarPlace.Find(monitor.Bounds, Win32.ScreenAt);
+            else if (BarPlace.TryParse(Settings.ToolbarScreen, out saved)) s = BarPlace.Find(saved, Win32.ScreenAt);
+            else s = mouseScreen;   // settings from before monitors were remembered
+            if (buf != null && shiftLoaded && hasMonitor && BarPlace.Same(s, monitor)) return;
+            Use(s);
             LoadShift();
             Rebuild();
+        }
+
+        void Use(ScreenInfo s)
+        {
+            if (!hasMonitor || !s.Bounds.SameAs(monitor.Bounds) || Math.Abs(s.Scale - monitor.Scale) > 0.01)
+                Log.Write("thanh công cụ: màn hình " + BarPlace.Key(s.Bounds) + ", vùng làm việc " + BarPlace.Key(s.Work)
+                    + ", tỉ lệ " + s.Scale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+            monitor = s;
+            hasMonitor = true;
+            work = s.Work;
+            dpiScale = s.Scale;
         }
 
         // ---- layout ----
@@ -747,5 +790,94 @@ namespace PhanTrang
         }
 
         public void Raise() { if (onScreen) glass.Raise(); }
+    }
+
+    /// <summary>
+    /// Which monitor the toolbar sits on and where, as plain arithmetic (testable without windows). Monitors are known
+    /// by their area in desktop pixels; a monitor left of or above the main one has negative coordinates.
+    /// </summary>
+    public static class BarPlace
+    {
+        static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        /// <summary>A monitor's area as text for the settings: "left,top,right,bottom".</summary>
+        public static string Key(RECT r) { return string.Format(Inv, "{0},{1},{2},{3}", r.Left, r.Top, r.Right, r.Bottom); }
+
+        public static bool TryParse(string key, out RECT r)
+        {
+            r = new RECT();
+            if (string.IsNullOrEmpty(key)) return false;
+            var parts = key.Split(',');
+            if (parts.Length != 4) return false;
+            var n = new int[4];
+            for (int i = 0; i < 4; i++)
+                if (!int.TryParse(parts[i].Trim(), System.Globalization.NumberStyles.Integer, Inv, out n[i])) return false;
+            if (n[2] <= n[0] || n[3] <= n[1]) return false;
+            r = new RECT(n[0], n[1], n[2], n[3]);
+            return true;
+        }
+
+        static int CenterX(RECT r) { return r.Left + r.Width / 2; }
+        static int CenterY(RECT r) { return r.Top + r.Height / 2; }
+
+        /// <summary>
+        /// The monitor now covering the middle of a remembered monitor area (the same monitor, maybe at another
+        /// resolution); when none does (unplugged), the main monitor, the one at (0, 0).
+        /// 'at' answers like MonitorFromPoint with "nearest" (<see cref="Win32.ScreenAt"/>).
+        /// </summary>
+        public static ScreenInfo Find(RECT remembered, Func<int, int, ScreenInfo> at)
+        {
+            int x = CenterX(remembered), y = CenterY(remembered);
+            var s = at(x, y);
+            return s.Bounds.Contains(x, y) ? s : at(0, 0);
+        }
+
+        /// <summary>Whether a place saved with this monitor key belongs on this monitor. No key (older settings): yes.</summary>
+        public static bool SavedOn(string key, RECT bounds)
+        {
+            RECT saved;
+            if (!TryParse(key, out saved)) return true;
+            return bounds.Contains(CenterX(saved), CenterY(saved));
+        }
+
+        public static bool Same(ScreenInfo a, ScreenInfo b)
+        {
+            return a.Bounds.SameAs(b.Bounds) && a.Work.SameAs(b.Work) && Math.Abs(a.Scale - b.Scale) < 0.01;
+        }
+
+        /// <summary>A position that keeps the part [partLo, partHi) of the bar 4 px inside [lo, hi).</summary>
+        public static int Clamp(int pos, int lo, int hi, int partLo, int partHi)
+        {
+            pos = Math.Min(pos, hi - partHi - 4);
+            return Math.Max(pos, lo - partLo + 4);
+        }
+
+        /// <summary>The bar's edge after it is redrawn at another size (k) under the mouse, so the grip stays under the mouse.</summary>
+        public static int Regrip(int mouse, int edge, double oldK, double newK)
+        {
+            if (oldK <= 0) return edge;
+            return mouse - (int)Math.Round((mouse - edge) * newK / oldK);
+        }
+
+        /// <summary>A shift in pixels as a fraction of the work area (what the settings keep).</summary>
+        public static double Ratio(int shift, int size) { return size > 0 ? Math.Max(-1, Math.Min(1, shift / (double)size)) : 0; }
+
+        /// <summary>
+        /// What MonitorFromPoint(nearest) gives for a list of monitors: the one containing the point, else the closest.
+        /// Used by the tests in place of Windows.
+        /// </summary>
+        public static ScreenInfo Nearest(IList<ScreenInfo> screens, int x, int y)
+        {
+            ScreenInfo best = screens[0];
+            long bestD = long.MaxValue;
+            foreach (var s in screens)
+            {
+                long dx = x < s.Bounds.Left ? s.Bounds.Left - x : x >= s.Bounds.Right ? x - s.Bounds.Right + 1 : 0;
+                long dy = y < s.Bounds.Top ? s.Bounds.Top - y : y >= s.Bounds.Bottom ? y - s.Bounds.Bottom + 1 : 0;
+                long d = dx * dx + dy * dy;
+                if (d < bestD) { bestD = d; best = s; }
+            }
+            return best;
+        }
     }
 }
