@@ -49,7 +49,10 @@ namespace PhanTrang
         Stage Stage { get { return layer.Stage; } }
         static double Now { get { return Clock.Now; } }
         bool MouseMode { get { return Settings.Tool == "mouse"; } }
-        float TypingPx { get { return (float)(Catalog.TextSizeFraction * (layer.Monitor.Height > 0 ? layer.Monitor.Height : 1080)); } }
+        /// <summary>Typed text size on screen.</summary>
+        float TypingScreenPx { get { return (float)(Catalog.TextSizeFraction * (layer.Monitor.Height > 0 ? layer.Monitor.Height : 1080)); } }
+        /// <summary>Typed text size on the page: the usual screen size, so smaller on the page while zoomed in.</summary>
+        float TypingPx { get { return TypingScreenPx * Stage.NewMarkScale; } }
 
         public TeacherApp(string[] args)
         {
@@ -58,8 +61,8 @@ namespace PhanTrang
             rawMouse.Button += (b, down) => { if (down) holdGuard.RawDown(b, Now); else holdGuard.RawUp(b, Now); };
             gate.HoleTest = geo.Hit;
             geo.ShiftHeld = () => ShiftDown;
-            geo.StrokeBegin = p => { if (!on) return; var at = new PointF(p.X - layer.Monitor.Left, p.Y - layer.Monitor.Top); Stage.EndAll(); Stage.BeginStroke(at, false); };
-            geo.StrokeTo = p => { if (on && Stage.IsDrawing) Stage.ExtendStroke(new PointF(p.X - layer.Monitor.Left, p.Y - layer.Monitor.Top)); };
+            geo.StrokeBegin = p => { if (!on) return; var at = OnPage(p); Stage.EndAll(); Stage.BeginStroke(at, false); };
+            geo.StrokeTo = p => { if (on && Stage.IsDrawing) Stage.ExtendStroke(OnPage(p)); };
             geo.StrokeEnd = () => { if (!on) return; Stage.EndAll(); Refresh(); };
             geo.Changed += () => { toolbar.Rebuild(); if (on) Frame(); };
 
@@ -312,7 +315,10 @@ namespace PhanTrang
             }
         }
 
+        /// <summary>A desktop point on the layer's screen (where the pointer and the rulers are drawn).</summary>
         PointF ToLayer(POINT p) { var m = layer.Monitor; return new PointF(p.X - m.Left, p.Y - m.Top); }
+        /// <summary>A desktop point on the page being written on (through the zoom): every tool works with these.</summary>
+        PointF OnPage(PointF desktop) { var m = layer.Monitor; return Stage.ToPage(new PointF(desktop.X - m.Left, desktop.Y - m.Top)); }
         static bool ShiftDown { get { return Win32.KeyDown(Win32.Vk.Shift); } }
 
         void Pressed(int button, POINT p)
@@ -320,7 +326,8 @@ namespace PhanTrang
             if (!on) return;
             toolbar.CloseChoices();
             Stage.Look.Press();
-            var at = ToLayer(p);
+            var screen = ToLayer(p);
+            var at = Stage.ToPage(screen);
             lastMoved = Now;
 
             if (Stage.Pictures.Placing)
@@ -339,12 +346,12 @@ namespace PhanTrang
             }
 
             string tool = Settings.Tool;
-            if (button == 1 || tool == "pointer") { Stage.Look.Tap(at); Sounds.Tap(); }
+            if (button == 1 || tool == "pointer") { Stage.Look.Tap(screen); Sounds.Tap(); }
             if (button == 1) { rightHeld = true; holdGuard.Pressed(1, Now); Frame(); return; }
 
             leftHeld = true;
             holdGuard.Pressed(0, Now);
-            pressedAt = at;
+            pressedAt = screen;
             switch (tool)
             {
                 case "stamp": Stage.AddStamp(Settings.StampKind, at); Sounds.StampSound(); toolbar.Rebuild(); break;
@@ -383,12 +390,16 @@ namespace PhanTrang
             lastMoved = Now;
         }
 
-        /// <summary>The left button is held and the mouse moved to 'at': continue whatever the tool does.</summary>
-        void Dragged(PointF at)
+        /// <summary>
+        /// The left button is held and the mouse moved to 'screen' (layer coordinates, like pressedAt): continue
+        /// whatever the tool does, on the page.
+        /// </summary>
+        void Dragged(PointF screen)
         {
-            float dx = at.X - pressedAt.X, dy = at.Y - pressedAt.Y;
-            bool started = dx * dx + dy * dy >= 16;   // a few pixels, so a plain click draws nothing
+            float dx = screen.X - pressedAt.X, dy = screen.Y - pressedAt.Y;
+            bool started = dx * dx + dy * dy >= 16;   // a few screen pixels, so a plain click draws nothing
             string tool = Settings.Tool;
+            var from = Stage.ToPage(pressedAt);
             switch (tool)
             {
                 case "draw":
@@ -396,22 +407,23 @@ namespace PhanTrang
                 case "vanish":
                     if (geo.Any)
                     {
-                        // a line started beside a ruler or a set square runs along its edge
+                        // a line started beside a ruler or a set square runs along its edge (the rulers stay on the screen)
                         var m = layer.Monitor;
-                        var q = new PointF(at.X + m.Left, at.Y + m.Top);
-                        if (geo.Snap(new PointF(pressedAt.X + m.Left, pressedAt.Y + m.Top), ref q)) at = new PointF(q.X - m.Left, q.Y - m.Top);
+                        var q = new PointF(screen.X + m.Left, screen.Y + m.Top);
+                        if (geo.Snap(new PointF(pressedAt.X + m.Left, pressedAt.Y + m.Top), ref q)) screen = new PointF(q.X - m.Left, q.Y - m.Top);
                     }
-                    if (!Stage.IsDrawing && started) Stage.BeginStroke(pressedAt, tool == "hl", tool == "vanish");
-                    if (Stage.IsDrawing) Stage.ExtendStroke(at);
+                    if (!Stage.IsDrawing && started) Stage.BeginStroke(from, tool == "hl", tool == "vanish");
+                    if (Stage.IsDrawing) Stage.ExtendStroke(Stage.ToPage(screen));
                     break;
                 case "shape":
                     string kind = Settings.ShapeKind;
-                    var end = ShiftDown ? ShapeMark.Constrain(kind, pressedAt, at) : at;
+                    var at = Stage.ToPage(screen);
+                    var end = ShiftDown ? ShapeMark.Constrain(kind, from, at) : at;
                     if (Stage.CurrentShape != null) Stage.UpdateShape(end);
-                    else if (started) Stage.BeginShape(kind, pressedAt, end);
+                    else if (started) Stage.BeginShape(kind, from, end);
                     break;
-                case "eraser": Stage.EraseAt(at); break;
-                case "image": if (Stage.Pictures.Dragging) Stage.Pictures.Drag(at, ShiftDown); break;
+                case "eraser": Stage.EraseAt(Stage.ToPage(screen)); break;
+                case "image": if (Stage.Pictures.Dragging) Stage.Pictures.Drag(Stage.ToPage(screen), ShiftDown); break;
             }
         }
 

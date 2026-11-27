@@ -212,10 +212,12 @@ namespace PhanTrang
 
         public PictureEditor(Stage stage) { this.stage = stage; }
 
+        // handle sizes on screen; divided by the zoom where they meet page points
         float Knob { get { return (float)Math.Max(9, stage.RefH * 0.011); } }
         float Stem { get { return (float)Math.Max(28, stage.RefH * 0.04); } }
-        float FitW { get { return stage.W * 0.55f; } }
-        float FitH { get { return stage.H * 0.6f; } }
+        // a new picture fits the same part of the screen at any zoom
+        float FitW { get { return stage.W * 0.55f * stage.NewMarkScale; } }
+        float FitH { get { return stage.H * 0.6f * stage.NewMarkScale; } }
 
         public bool Placing { get { return placing != null; } }
         public bool Dragging { get { return grip != null; } }
@@ -223,7 +225,7 @@ namespace PhanTrang
         public string Grip { get { return grip; } }
         public PictureMark Chosen { get { return chosen != null && stage.Book.Current.Marks.Contains(chosen) ? chosen : null; } }
 
-        RectangleF Reach(PictureMark p) { float pad = Stem + Knob * 2 + 4; return RectangleF.Inflate(p.Bounds, pad, pad); }
+        RectangleF Reach(PictureMark p) { float pad = (Stem + Knob * 2 + 4) / stage.PageZoom; return RectangleF.Inflate(p.Bounds, pad, pad); }
 
         public void Begin(PictureMark p, PointF at)
         {
@@ -272,7 +274,10 @@ namespace PhanTrang
 
         static float Distance(PointF a, PointF b) { float dx = a.X - b.X, dy = a.Y - b.Y; return (float)Math.Sqrt(dx * dx + dy * dy); }
 
-        /// <summary>Starts a drag for a press at p: on a handle of the chosen picture, or on any picture (which becomes chosen).</summary>
+        /// <summary>
+        /// Starts a drag for a press at p (page coordinates): on a handle of the chosen picture, or on any picture
+        /// (which becomes chosen). The handles are drawn at screen size, so on the page they are 1/zoom as big.
+        /// </summary>
         public void Grab(PointF p)
         {
             grip = null;
@@ -280,8 +285,9 @@ namespace PhanTrang
             if (c != null)
             {
                 var local = c.ToLocal(p);
-                float hw = c.Size.Width / 2, hh = c.Size.Height / 2, near = Knob * 1.6f;
-                if (Distance(local, new PointF(0, -hh - Stem)) <= near) grip = "rotate";
+                float z = stage.PageZoom;
+                float hw = c.Size.Width / 2, hh = c.Size.Height / 2, near = Knob * 1.6f / z;
+                if (Distance(local, new PointF(0, -hh - Stem / z)) <= near) grip = "rotate";
                 else if (new[] { new PointF(-hw, -hh), new PointF(hw, -hh), new PointF(hw, hh), new PointF(-hw, hh) }.Any(k => Distance(local, k) <= near)) grip = "scale";
             }
             if (grip == null)
@@ -459,6 +465,15 @@ namespace PhanTrang
         public PointF ToScreen(PointF page) { return Viewed ? View.ToScreen(page) : page; }
         public RectangleF ToScreen(RectangleF page) { return Viewed ? View.ToScreen(page) : page; }
 
+        /// <summary>
+        /// true: a line, shape, stamp, typed line or picture made while zoomed in has its usual size on screen, so it
+        /// is 1/zoom as big on the page (zoom in to write small and fine) and grows when zoomed in further later.
+        /// false: new marks have the same page size at any zoom.
+        /// </summary>
+        public const bool NewMarksKeepScreenSize = true;
+        /// <summary>Page size of a new mark per unit of its usual (screen) size: exactly 1 at 100 %.</summary>
+        public float NewMarkScale { get { return NewMarksKeepScreenSize ? 1 / PageZoom : 1; } }
+
         // ---- size & state ----
 
         /// <summary>
@@ -547,7 +562,7 @@ namespace PhanTrang
             EndAll();
             var c = Ink;
             if (highlighter && (Catalog.IsDarkBoard(Board) || c.GetBrightness() > 0.85f)) c = Theme.Yellow;   // a pale highlighter would not show
-            pen = new PenMark { Color = c, Width = InkWidth, Highlighter = highlighter, Start = Clock.Now, Temporary = temporary };
+            pen = new PenMark { Color = c, Width = InkWidth * NewMarkScale, Highlighter = highlighter, Start = Clock.Now, Temporary = temporary };
             pen.Add(p);
             if (temporary) Current.Marks.Add(pen); else Current.Add(pen);
             Touch(pen.Bounds);
@@ -566,7 +581,7 @@ namespace PhanTrang
         public void BeginShape(string kind, PointF from, PointF to)
         {
             EndAll();
-            shape = new ShapeMark { Kind = kind, P0 = from, Color = Ink, Width = InkWidth, Start = Clock.Now };
+            shape = new ShapeMark { Kind = kind, P0 = from, Color = Ink, Width = InkWidth * NewMarkScale, Start = Clock.Now };
             shape.SetEnd(to);
             Current.Add(shape);
             Touch(shape.Bounds);
@@ -583,17 +598,20 @@ namespace PhanTrang
         public void AddStamp(string kind, PointF center)
         {
             double now = Clock.Now;
-            var s = new StampMark { Kind = kind, Center = center, Size = (float)(RefH * 0.085), Start = now, Done = now };
+            var s = new StampMark { Kind = kind, Center = center, Size = (float)(RefH * 0.085) * NewMarkScale, Start = now, Done = now };
             s.Layout();
             Current.Add(s);
             Touch(s.Bounds);
         }
 
-        /// <summary>The eraser lifts every mark it passes over; the whole wipe becomes one undo step when it ends.</summary>
+        /// <summary>
+        /// The eraser (at page point p) lifts every mark it passes over; the whole wipe becomes one undo step when it
+        /// ends. Its circle keeps its size on screen, so on the page its radius is 1/zoom as big.
+        /// </summary>
         public void EraseAt(PointF p)
         {
             if (wiped == null) wiped = new List<Mark>();
-            float r = Look.EraserRadius > 0 ? Look.EraserRadius : InkWidth * 3;
+            float r = (Look.EraserRadius > 0 ? Look.EraserRadius : InkWidth * 3) / PageZoom;
             var reach = new RectangleF(p.X - r, p.Y - r, 2 * r, 2 * r);
             foreach (var m in Current.Marks.Where(m => m.Bounds.IntersectsWith(reach) && m.Hit(p, r)).ToList())
             {

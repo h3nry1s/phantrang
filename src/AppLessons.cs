@@ -35,9 +35,10 @@ namespace PhanTrang
                 };
             }
             Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
-            var caret = Stage.Caret;
+            // the panel keeps clear of the line being typed, where it shows on screen
+            var caret = Stage.ToScreen(Stage.Caret);
             int caretTop = layer.Monitor.Top + (int)caret.Y;
-            typePanel.Open(work, toolbar.ScreenTop, toolbar.ScreenBottom, caretTop, caretTop + (int)(TypingPx * 1.3f));
+            typePanel.Open(work, toolbar.ScreenTop, toolbar.ScreenBottom, caretTop, caretTop + (int)(TypingScreenPx * 1.3f));
             UpdateInput();
             Frame();
         }
@@ -270,7 +271,7 @@ namespace PhanTrang
             if (!Stage.Book.OnBoard) SetBoard(Stage.Book.PageBoard ?? Settings.BoardKind);   // pictures go on the board only
             CloseTyping();
             Usage.Count("image.add");
-            Stage.Pictures.Begin(picture, ToLayer(Win32.CursorPos()));
+            Stage.Pictures.Begin(picture, Stage.ToPage(ToLayer(Win32.CursorPos())));
             UpdateInput();
             toolbar.Coach(new[] { new[] { "Bấm", "vào chỗ muốn đặt ảnh" }, new[] { "Esc", "để thôi" } });
             Refresh();

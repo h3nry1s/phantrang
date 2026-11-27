@@ -1167,6 +1167,143 @@ static class T
             Near(100, pen.Pts[0].X, 0.5, "mở lại: nét ở toạ độ trang"); Near(100, pen.Pts[0].Y, 0.5, "y");
         });
 
+        // ---- tools through the zoom (YC-009) ----
+        Func<string, float, float, float, Stage> atZoom = (board, z, px, py) =>
+        {
+            var sc = new Stage(); sc.RefH = 360; sc.Resize(640, 360); sc.SetBoard(board); sc.Look.Hidden = true;
+            sc.View.ZoomAt(PointF.Empty, z); sc.View.PanBy(px, py);
+            return sc;
+        };
+        Run("vẽ ở zoom 2, dịch (−80, −40): nét nằm dưới con trỏ, mảnh như thường trên màn hình; về 100% vẫn đúng chỗ", () =>
+        {
+            Check(Stage.NewMarksKeepScreenSize, "mặc định: nét mới giữ cỡ màn hình");
+            var sc = atZoom("green", 2, -80, -40);
+            Near(-80, sc.View.PanX, 1e-4, "dịch x"); Near(2, sc.PageZoom, 1e-6, "zoom");
+            var s0 = new PointF(300, 200); var s1 = new PointF(400, 260);
+            sc.BeginStroke(sc.ToPage(s0), false);
+            sc.ExtendStroke(sc.ToPage(s1));
+            sc.EndAll();
+            var pen = (PenMark)sc.Current.Marks.Single();
+            Near(190, pen.Pts[0].X, 1e-3, "trang x = (300 + 80) / 2"); Near(120, pen.Pts[0].Y, 1e-3, "trang y = (200 + 40) / 2");
+            var back = sc.ToScreen(pen.Pts[1]);
+            Near(400, back.X, 1e-3, "nằm dưới con trỏ x"); Near(260, back.Y, 1e-3, "y");
+            Near(sc.InkWidth / 2, pen.Width, 1e-5, "độ dày trên trang = InkWidth / z");
+            sc.BeginShape("rect", sc.ToPage(new PointF(100, 100)), sc.ToPage(new PointF(200, 150))); sc.EndAll();
+            var shape = sc.Current.Marks.OfType<ShapeMark>().Single();
+            Near(sc.InkWidth / 2, shape.Width, 1e-5, "hình: InkWidth / z"); Near(90, shape.P0.X, 1e-3, "hình ở toạ độ trang");
+            sc.AddStamp("sao", sc.ToPage(new PointF(500, 300)));
+            var stamp = sc.Current.Marks.OfType<StampMark>().Single();
+            Near(360 * 0.085 / 2, stamp.Size, 1e-3, "dấu: cỡ / z");
+            Near(500, sc.ToScreen(stamp.Center).X, 1e-3, "dấu dưới con trỏ");
+            // back to 100 %: the marks stay on the page where they were, the line is now half as thick on screen
+            sc.View.Reset();
+            Near(190, pen.Pts[0].X, 1e-6, "về 100%: nét không dời"); Near(120, sc.ToScreen(pen.Pts[0]).Y, 1e-6, "màn hình = trang");
+            Near(sc.InkWidth / 2, pen.Width, 1e-5, "độ dày giữ nguyên trên trang");
+            // at 100 % new marks are exactly as before
+            Eq(1f, sc.NewMarkScale, "100%: hệ số đúng 1");
+            sc.BeginStroke(new PointF(10, 10), false); sc.ExtendStroke(new PointF(40, 10)); sc.EndAll();
+            Eq(sc.InkWidth, ((PenMark)sc.Current.Marks.Last()).Width, "100%: độ dày y như cũ");
+            // the screen sheet (ink over a slide) is never zoomed
+            var sc2 = atZoom("green", 2, -80, -40); sc2.SetBoard("none");
+            Eq(1f, sc2.NewMarkScale, "lớp màn hình: không đổi cỡ");
+        });
+        Run("khăn lau ở zoom 2: vòng lau cỡ màn hình, trên trang bán kính r / z", () =>
+        {
+            Func<float, Stage> make = z =>
+            {
+                var sc = atZoom("white", z, 0, 0);
+                sc.View.Reset();
+                foreach (var y in new[] { 100f, 140f }) { sc.BeginStroke(new PointF(50, y), false); sc.ExtendStroke(new PointF(250, y)); sc.EndAll(); }
+                sc.View.ZoomAt(PointF.Empty, z);
+                sc.Look.EraserRadius = 20;   // screen pixels
+                return sc;
+            };
+            var a = make(2);
+            a.EraseAt(a.ToPage(a.ToScreen(new PointF(150, 115)))); a.EndAll();
+            Eq(2, a.Current.Marks.Count, "z=2: cách nét 15 trên trang > 20/2 + nửa nét: không xoá");
+            a.EraseAt(new PointF(150, 108)); a.EndAll();
+            Eq(1, a.Current.Marks.Count, "z=2: cách 8: xoá đúng nét trên");
+            Near(140, ((PenMark)a.Current.Marks[0]).Pts[0].Y, 1e-6, "còn nét dưới");
+            a.Undo();
+            Eq(2, a.Current.Marks.Count, "Hoàn tác lấy lại nét đã lau");
+            var b = make(1);
+            b.EraseAt(new PointF(150, 115)); b.EndAll();
+            Eq(1, b.Current.Marks.Count, "100%: cách 15 < 20: xoá như cũ");
+        });
+        Run("ảnh ở zoom 2: đặt vừa màn hình, núm xoay và góc bấm theo cỡ màn hình", () =>
+        {
+            var sc = atZoom("white", 2, 0, 0);
+            var im = PictureMark.FromBytes(Png(400, 300));
+            sc.Pictures.Begin(im, sc.ToPage(new PointF(200, 180)));
+            sc.Pictures.Drop(sc.ToPage(new PointF(200, 180)));
+            Near(100, im.Center.X, 1e-3, "tâm ở toạ độ trang"); Near(90, im.Center.Y, 1e-3, "y");
+            Near(144, im.Size.Width, 0.5, "vừa 55% × 60% màn hình: 108 cao trên trang → 216 trên màn hình");
+            // knob: Stem (28 px) above the top edge on screen = 14 page units
+            float top = im.Center.Y - im.Size.Height / 2;
+            sc.Pictures.Grab(new PointF(100, top - 14)); Eq("rotate", sc.Pictures.Grip, "núm xoay cỡ màn hình");
+            sc.Pictures.Drag(new PointF(100 + 50, 90), false);
+            Near(90, im.Angle, 0.5, "kéo núm sang phải: xoay 90°");
+            sc.Pictures.Release(); sc.Undo();
+            Near(0, im.Angle, 1e-3, "Hoàn tác xoay");
+            sc.Pictures.Choose(im);
+            sc.Pictures.Grab(new PointF(100, top - 28)); Check(sc.Pictures.Grip != "rotate", "chỗ núm ở 100% không còn là núm khi zoom 2");
+            sc.Pictures.Release();
+            sc.Pictures.Choose(im);
+            sc.Pictures.Grab(new PointF(im.Center.X + im.Size.Width / 2 + 4, im.Center.Y + im.Size.Height / 2 + 4));
+            Eq("scale", sc.Pictures.Grip, "góc: lệch (4, 4) trang = 11 điểm ảnh, trong tầm 9 × 1,6");
+            sc.Pictures.Release();
+            // at 100 % the knob is where it always was (28 page = screen pixels above the edge)
+            sc.View.Reset();
+            sc.Pictures.Choose(im);
+            sc.Pictures.Grab(new PointF(100, top - 28)); Eq("rotate", sc.Pictures.Grip, "100%: núm như cũ");
+            sc.Pictures.Release();
+        });
+        Run("gõ chữ ở zoom 2: dòng chữ ở chỗ bấm trên trang, cỡ chữ / z, dòng sau xuống đúng một dòng", () =>
+        {
+            var sc = atZoom("green", 2, -80, -40);
+            float px = 40 * sc.NewMarkScale;   // what the app passes: TypingPx = screen size × NewMarkScale
+            var click = sc.ToPage(new PointF(300, 200));
+            float y = sc.SnapToLine(click.Y, px);
+            float step = px * 1.3f;
+            Check(y <= click.Y + 1e-3 && click.Y - y < step, "dòng kẻ ngay trên chỗ bấm (trang)");
+            sc.Caret = new PointF(click.X, y);
+            sc.ShowTyping("Chữ nhỏ", "mali", px);
+            sc.CommitTyping();
+            var line = sc.Current.Marks.OfType<TextMark>().Single();
+            Near(20, line.Px, 1e-4, "cỡ chữ trên trang = 40 / 2");
+            Near(190, line.Pos.X, 1e-3, "đầu dòng ở chỗ bấm"); Near(300, sc.ToScreen(line.Pos).X, 1e-3, "trên màn hình dưới con trỏ");
+            Near(y + line.LineHeight, sc.Caret.Y, 1e-3, "con trỏ gõ xuống một dòng trên trang");
+            sc.StopTyping();
+        });
+        Run("nét vẽ ở zoom: xuất ảnh và tệp lưu không phụ thuộc zoom lúc xuất; Vẽ tạm vẫn mờ đi", () =>
+        {
+            var sc = atZoom("oli", 3, -200, -100);
+            sc.BeginStroke(sc.ToPage(new PointF(100, 100)), false);
+            for (int i = 1; i <= 20; i++) sc.ExtendStroke(sc.ToPage(new PointF(100 + i * 10, 120)));
+            sc.EndAll();
+            sc.AddStamp("tim", sc.ToPage(new PointF(400, 200)));
+            string d1 = Path.Combine(Tmp, "zoomve-a"), d2 = Path.Combine(Tmp, "zoomve-b");
+            Directory.CreateDirectory(d1); Directory.CreateDirectory(d2);
+            Lesson.ExportImages(Path.Combine(d1, "bai.png"), sc.BoardPages, 640, 360, sc.Board);
+            Lesson.Save(Path.Combine(d1, "bai.phantrang"), sc.BoardPages, 640, 360, sc.Board);
+            sc.View.Reset();
+            Lesson.ExportImages(Path.Combine(d2, "bai.png"), sc.BoardPages, 640, 360, sc.Board);
+            Lesson.Save(Path.Combine(d2, "bai.phantrang"), sc.BoardPages, 640, 360, sc.Board);
+            Check(File.ReadAllBytes(Path.Combine(d1, "bai-1.png")).SequenceEqual(File.ReadAllBytes(Path.Combine(d2, "bai-1.png"))), "ảnh xuất giống từng byte");
+            var back = Lesson.Load(Path.Combine(d2, "bai.phantrang"), 640, 360);
+            var pen = (PenMark)back[0].Marks[0];
+            Near(sc.InkWidth / 3, pen.Width, 0.05, "mở lại: nét mảnh như lúc vẽ ở zoom 3");
+            Near((100 + 200) / 3f, pen.Pts[0].X, 0.5, "mở lại: toạ độ trang");
+            // a "Vẽ tạm" line drawn while zoomed fades and goes as usual
+            var t = atZoom("green", 2, 0, 0);
+            t.VanishAfter = 0.1;
+            t.BeginStroke(t.ToPage(new PointF(50, 50)), false, true); t.ExtendStroke(t.ToPage(new PointF(90, 50))); t.EndAll();
+            Eq(1, t.Current.Marks.Count, "Vẽ tạm có trên trang");
+            foreach (var m in t.Current.Marks) m.Done = Clock.Now - 5;
+            t.Frame(5, 5, 0.016, Clock.Now);
+            Eq(0, t.Current.Marks.Count, "Vẽ tạm đã mờ hết");
+        });
+
 
         // ---- toolbar on its own monitor (YC-003) ----
         Func<int, int, int, int, double, ScreenInfo> mon = (l, t, r, b, sc) => new ScreenInfo { Bounds = new RECT(l, t, r, b), Work = new RECT(l, t, r, b - 40), Scale = sc };
