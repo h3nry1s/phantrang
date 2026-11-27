@@ -4,14 +4,37 @@ using System.Linq;
 
 namespace PhanTrang
 {
-    /// <summary>The toolbar's buttons and what they do.</summary>
-    sealed partial class TeacherApp
+    /// <summary>What the toolbar shows, read from the app at one moment (so the layout can be built and tested without a screen).</summary>
+    public sealed class BarState
     {
-        /// <summary>The tools of the "Viết" mode; the last one used is picked up again when the mode is chosen.</summary>
-        static readonly string[] WritingTools = { "type", "draw", "vanish", "hl", "shape", "eraser", "image" };
+        public string Tool = "mouse", Pen = "draw", ShapeKind = "arrow", InkHex = "#FFFFFF", Pointer = "chalk", StampKind = "";
+        public IList<string> Stamps = new string[0];
+        /// <summary>Thu gọn: only the modes and the switch.</summary>
+        public bool Collapsed;
+        /// <summary>The full bar, every tool showing (the compact one, with «Thêm», when false).</summary>
+        public bool Full;
+        public bool CanUndo, CanRedo, HasInk;
+        public bool OnBoard, OnFirst = true, OnLast = true;
+        public string Board = "none", BoardLabel = "Bảng", PageLabel = "1 / 1";
+        /// <summary>" · Ctrl+…" after the tips, or "".</summary>
+        public string BoardKey = "", ClearKey = "";
+    }
+
+    /// <summary>
+    /// The toolbar's buttons. The compact bar keeps what is used every lesson (Chuột, Chỉ, Viết, Gõ chữ, Vẽ tay ▾, Khăn lau,
+    /// Màu, Hoàn tác, Bảng, «Thêm», Thu gọn, Tắt); the rest is one or two clicks away under «Thêm». Nothing is removed.
+    /// </summary>
+    public static class BarLayout
+    {
+        /// <summary>Ids of the buttons in the «Thêm» row start with this, so a use from there can be counted.</summary>
+        public const string FromMore = "x:";
+
+        public static readonly string[] Pens = { "draw", "hl", "vanish" };
+
+        public static bool IsPen(string tool) { return tool == "draw" || tool == "vanish" || tool == "hl"; }
 
         /// <summary>Four modes: Chuột (normal mouse, ink stays), Chỉ, Viết, Chấm bài.</summary>
-        static string ModeOf(string tool)
+        public static string ModeOf(string tool)
         {
             switch (tool)
             {
@@ -22,7 +45,7 @@ namespace PhanTrang
             }
         }
 
-        static bool IsPen(string tool) { return tool == "draw" || tool == "vanish" || tool == "hl"; }
+        static string PenLabel(string pen) { return pen == "hl" ? "Dạ quang" : pen == "vanish" ? "Vẽ tạm" : "Vẽ tay"; }
 
         static ToolButton Btn(string id, string icon, string label, bool on = false) { return new ToolButton { Id = id, Icon = icon, Label = label, On = on }; }
 
@@ -31,13 +54,11 @@ namespace PhanTrang
             return new ToolButton { Id = id, Icon = icon, Label = label, Tip = tip, IconOnly = true, Off = off };
         }
 
-        static string WithKey(KeyCombo k) { return k.IsNone ? "" : " · " + k.Display.Replace(" + ", "+"); }
+        static ToolButton Sized(ToolButton b, int width) { b.Width = width; return b; }
 
-        string InkHex { get { var ink = Catalog.Inks.FirstOrDefault(c => c[0] == Settings.InkChoice) ?? Catalog.Inks[0]; return ink[2]; } }
-
-        List<ToolButton> MainButtons()
+        public static List<ToolButton> Bar(BarState s)
         {
-            string tool = Settings.Tool, mode = ModeOf(tool);
+            string tool = s.Tool, mode = ModeOf(tool);
             var row = new List<ToolButton>();
             foreach (var m in new[]
             {
@@ -46,11 +67,15 @@ namespace PhanTrang
                 new[] { "write", "Viết", "Gõ chữ, vẽ, tô dạ quang, vẽ hình" },
                 new[] { "grade", "Chấm bài", "Đóng dấu Điểm 10, Hoa điểm tốt…" },
             })
+            {
+                // compact: Chấm bài lives under «Thêm», its tab shows only while it is in use
+                if (m[0] == "grade" && !s.Full && mode != "grade") continue;
                 row.Add(new ToolButton { Id = "mode:" + m[0], Icon = "mode:" + m[0], Label = m[1], Tip = mode == m[0] ? null : m[2], Inline = true, Group = "modes", On = mode == m[0] });
+            }
 
             var power = Small("exit", "power", "Tắt Phấn Trắng", "Tắt Phấn Trắng · Esc");
             row.Add(ToolButton.Line());
-            if (collapsed)
+            if (s.Collapsed)
             {
                 row.Add(Small("expand", "expand", "Mở rộng", "Hiện đủ thanh công cụ"));
                 row.Add(power);
@@ -58,59 +83,73 @@ namespace PhanTrang
             }
 
             if (mode == "point")
-                foreach (var p in Catalog.Pointers) { var b = Btn("look:" + p[0], "pointer:" + p[0], p[1], p[0] == Settings.Pointer); b.Width = 76; row.Add(b); }
+                foreach (var p in Catalog.Pointers) { var b = Btn("look:" + p[0], "pointer:" + p[0], p[1], p[0] == s.Pointer); b.Width = 76; row.Add(b); }
             else if (mode == "grade")
             {
-                var shown = Settings.Stamps;
-                foreach (var s in Catalog.Stamps.Where(s => shown.Contains(s[0])))
+                foreach (var st in Catalog.Stamps.Where(st => s.Stamps.Contains(st[0])))
                 {
-                    var b = Btn("stamp:" + s[0], "stamp:" + s[0], s[1], s[0] == Settings.StampKind);
-                    b.Width = s[0] == "totlam" || s[0] == "hoa" ? 96 : 78;
+                    var b = Btn("stamp:" + st[0], "stamp:" + st[0], st[1], st[0] == s.StampKind);
+                    b.Width = st[0] == "totlam" || st[0] == "hoa" ? 96 : 78;
                     row.Add(b);
                 }
             }
-            else
+            else if (s.Full)
             {
                 // the "Viết" tools (also shown, none selected, in Chuột mode: one click goes back to drawing)
                 row.Add(Btn("tool:type", "type", "Gõ chữ", tool == "type"));
                 row.Add(Btn("tool:draw", "draw", "Vẽ tay", tool == "draw"));
                 row.Add(Btn("tool:vanish", "vanish", "Vẽ tạm", tool == "vanish"));
                 row.Add(Btn("tool:hl", "hl", "Dạ quang", tool == "hl"));
-                var shapes = Btn("tool:shape", "shape:" + Settings.ShapeKind, "Hình", tool == "shape"); shapes.Split = true; row.Add(shapes);
+                var shapes = Btn("tool:shape", "shape:" + s.ShapeKind, "Hình", tool == "shape"); shapes.Split = true; row.Add(shapes);
                 row.Add(Btn("tool:eraser", "eraser", "Khăn lau", tool == "eraser"));
-                if (Stage.Book.OnBoard)   // pictures belong on the board, never on top of a slide
+                if (s.OnBoard)   // pictures belong on the board, never on top of a slide
                     row.Add(new ToolButton { Id = "tool:image", Icon = "image", Label = "Ảnh", On = tool == "image", Split = true, Tip = "Chọn, kéo, xoay ảnh trên bảng" });
+            }
+            else
+            {
+                row.Add(Btn("tool:type", "type", "Gõ chữ", tool == "type"));
+                // one button for the three pens: it shows the pen in hand (or the last one), ⌄ picks another
+                string pen = IsPen(tool) ? tool : IsPen(s.Pen) ? s.Pen : "draw";
+                var pens = Btn("tool:" + pen, pen, PenLabel(pen), tool == pen); pens.Split = true; row.Add(pens);
+                row.Add(Btn("tool:eraser", "eraser", "Khăn lau", tool == "eraser"));
             }
 
             if (mode != "point")
             {
                 row.Add(ToolButton.Line());
-                row.Add(new ToolButton { Id = "color", Icon = "color:" + InkHex, Label = "Màu", Split = true, OpensMenu = true });
+                row.Add(new ToolButton { Id = "color", Icon = "color:" + s.InkHex, Label = "Màu", Split = true, OpensMenu = true });
             }
 
             row.Add(ToolButton.Line());
-            row.Add(Small("undo", "undo", "Hoàn tác", "Hoàn tác · Ctrl+Z", !Stage.CanUndo));
-            row.Add(Small("redo", "redo", "Làm lại", "Làm lại · Ctrl+Y", !Stage.CanRedo));
-            row.Add(Small("clear", "clear", "Xoá bảng", "Xoá hết nét (Hoàn tác để lấy lại)" + WithKey(Settings.ClearKey), !Stage.HasInk));
+            row.Add(Small("undo", "undo", "Hoàn tác", "Hoàn tác · Ctrl+Z", !s.CanUndo));
+            if (s.Full)
+            {
+                row.Add(Small("redo", "redo", "Làm lại", "Làm lại · Ctrl+Y", !s.CanRedo));
+                row.Add(Small("clear", "clear", "Xoá bảng", "Xoá hết nét (Hoàn tác để lấy lại)" + s.ClearKey, !s.HasInk));
+                row.Add(ToolButton.Line());
+                row.Add(new ToolButton { Id = "class", Icon = "class", Label = "Lớp học", OpensMenu = true, Split = true, Width = 74, Tip = "Đếm ngược, gọi tên, chia nhóm, thi đua, thước kẻ, com-pa…" });
+            }
 
             row.Add(ToolButton.Line());
-            row.Add(new ToolButton { Id = "class", Icon = "class", Label = "Lớp học", OpensMenu = true, Split = true, Width = 74, Tip = "Đếm ngược, gọi tên, chia nhóm, thi đua, thước kẻ, com-pa…" });
-
-            row.Add(ToolButton.Line());
-            bool board = Stage.Book.OnBoard;
             row.Add(new ToolButton
             {
-                Id = "board", Icon = "board:" + Stage.Board, Label = board ? Catalog.Label(Catalog.Boards, Stage.Board) : "Bảng",
-                Inline = true, Split = true, Group = "board", Tip = (board ? "Tắt bảng" : "Mở bảng") + WithKey(Settings.BoardKey),
+                Id = "board", Icon = "board:" + s.Board, Label = s.OnBoard ? s.BoardLabel : "Bảng",
+                Inline = true, Split = true, Group = "board", Tip = (s.OnBoard ? "Tắt bảng" : "Mở bảng") + s.BoardKey,
             });
-            if (board)
+            if (s.OnBoard)
             {
-                var book = Stage.Book;
-                row.Add(new ToolButton { Id = "prev", Icon = "prev", Label = "Trang trước", Tip = "Trang trước", IconOnly = true, Group = "board", Off = book.OnFirst, Width = 36 });
-                row.Add(new ToolButton { Id = "page", Icon = "page", Label = book.PageLabel, Group = "board", Width = 52 });
-                row.Add(book.OnLast
-                    ? new ToolButton { Id = "next", Icon = "plus", Label = "Trang mới", Tip = Stage.HasInk ? "Thêm trang mới" : "Viết lên trang này rồi mới thêm trang", IconOnly = true, Group = "board", Off = !Stage.HasInk, Width = 36 }
+                row.Add(new ToolButton { Id = "prev", Icon = "prev", Label = "Trang trước", Tip = "Trang trước", IconOnly = true, Group = "board", Off = s.OnFirst, Width = 36 });
+                row.Add(new ToolButton { Id = "page", Icon = "page", Label = s.PageLabel, Group = "board", Width = 52 });
+                row.Add(s.OnLast
+                    ? new ToolButton { Id = "next", Icon = "plus", Label = "Trang mới", Tip = s.HasInk ? "Thêm trang mới" : "Viết lên trang này rồi mới thêm trang", IconOnly = true, Group = "board", Off = !s.HasInk, Width = 36 }
                     : new ToolButton { Id = "next", Icon = "next", Label = "Trang sau", Tip = "Trang sau", IconOnly = true, Group = "board", Width = 36 });
+            }
+
+            if (!s.Full)
+            {
+                row.Add(ToolButton.Line());
+                // lit while one of its tools is in hand, so the tool in use is never hidden
+                row.Add(new ToolButton { Id = "extra", Icon = "more", Label = "Thêm", OpensMenu = true, Split = true, On = tool == "shape" || tool == "image", Tip = "Hình, ảnh, lớp học, chấm bài…" });
             }
 
             row.Add(ToolButton.Line());
@@ -118,6 +157,107 @@ namespace PhanTrang
             row.Add(power);
             return row;
         }
+
+        /// <summary>The «Thêm» row: Chấm bài · Hình ▸ · Ảnh ▸ (on the board) · Lớp học ▸ · Làm lại · Xoá bảng.</summary>
+        public static List<ToolButton> More(BarState s)
+        {
+            string tool = s.Tool;
+            var row = new List<ToolButton>
+            {
+                new ToolButton { Id = FromMore + "mode:grade", Icon = "mode:grade", Label = "Chấm bài", On = tool == "stamp", Width = 80, Tip = "Đóng dấu Điểm 10, Hoa điểm tốt…" },
+                ToolButton.Line(),
+                new ToolButton { Id = FromMore + "tool:shape", Icon = "shape:" + s.ShapeKind, Label = "Hình", On = tool == "shape", Split = true, Width = 84 },
+            };
+            if (s.OnBoard)   // pictures belong on the board, never on top of a slide
+                row.Add(new ToolButton { Id = FromMore + "tool:image", Icon = "image", Label = "Ảnh", On = tool == "image", Split = true, Width = 84, Tip = "Chọn, kéo, xoay ảnh trên bảng" });
+            row.Add(new ToolButton { Id = FromMore + "class", Icon = "class", Label = "Lớp học", OpensMenu = true, Split = true, Width = 84, Tip = "Đếm ngược, gọi tên, chia nhóm, thi đua, thước kẻ, com-pa…" });
+            row.Add(ToolButton.Line());
+            row.Add(new ToolButton { Id = FromMore + "redo", Icon = "redo", Label = "Làm lại", Off = !s.CanRedo, Width = 76, Tip = "Làm lại · Ctrl+Y" });
+            row.Add(new ToolButton { Id = FromMore + "clear", Icon = "clear", Label = "Xoá bảng", Off = !s.HasInk, Width = 80, Tip = "Xoá hết nét (Hoàn tác để lấy lại)" + s.ClearKey });
+            return row;
+        }
+
+        /// <summary>The ⌄ of «Vẽ tay»: Bút, Dạ quang, Vẽ tạm.</summary>
+        public static List<ToolButton> PenChoices(BarState s)
+        {
+            return new List<ToolButton>
+            {
+                Sized(Btn("pen:draw", "draw", "Bút", s.Tool == "draw"), 76),
+                Sized(Btn("pen:hl", "hl", "Dạ quang", s.Tool == "hl"), 80),
+                Sized(Btn("pen:vanish", "vanish", "Vẽ tạm", s.Tool == "vanish"), 76),
+            };
+        }
+
+        /// <summary>The button a row of choices opens above when that row has no button of its own on the bar.</summary>
+        public static string ParentOf(string choices)
+        {
+            switch (choices)
+            {
+                case "lesson": return "board";
+                case "tool:shape":
+                case "tool:image":
+                case "class": return "extra";
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// A press from the «Thêm» row ("x:tool:shape", or "more:x:class" for its ⌄) becomes the ordinary one
+        /// ("tool:shape", "more:class"); 'count' is then the usage key ("more.shape"), otherwise null.
+        /// </summary>
+        public static string Unwrap(string id, out string count)
+        {
+            count = null;
+            if (id == null) return null;
+            bool menu = id.StartsWith("more:", StringComparison.Ordinal);
+            string rest = menu ? id.Substring(5) : id;
+            if (!rest.StartsWith(FromMore, StringComparison.Ordinal)) return id;
+            rest = rest.Substring(FromMore.Length);
+            count = "more." + rest.Substring(rest.LastIndexOf(':') + 1);
+            return menu ? "more:" + rest : rest;
+        }
+    }
+
+    /// <summary>The toolbar's buttons and what they do.</summary>
+    sealed partial class TeacherApp
+    {
+        /// <summary>The tools of the "Viết" mode; the last one used is picked up again when the mode is chosen.</summary>
+        static readonly string[] WritingTools = { "type", "draw", "vanish", "hl", "shape", "eraser", "image" };
+
+        static string ModeOf(string tool) { return BarLayout.ModeOf(tool); }
+
+        static bool IsPen(string tool) { return BarLayout.IsPen(tool); }
+
+        static ToolButton Btn(string id, string icon, string label, bool on = false) { return new ToolButton { Id = id, Icon = icon, Label = label, On = on }; }
+
+        /// <summary>The pen the "Vẽ tay" button shows when none is in hand: the last one used in this run.</summary>
+        string penKind;
+        string Pen { get { return penKind ?? (IsPen(Settings.WriteTool) ? Settings.WriteTool : "draw"); } }
+
+        /// <summary>Compact bar (with «Thêm») or the full one. Compact for everyone for now; a setting can switch it later.</summary>
+        bool FullBar { get { return false; } }
+
+        static string WithKey(KeyCombo k) { return k.IsNone ? "" : " · " + k.Display.Replace(" + ", "+"); }
+
+        string InkHex { get { var ink = Catalog.Inks.FirstOrDefault(c => c[0] == Settings.InkChoice) ?? Catalog.Inks[0]; return ink[2]; } }
+
+        /// <summary>What the bar shows right now.</summary>
+        BarState BarNow()
+        {
+            var book = Stage.Book;
+            return new BarState
+            {
+                Tool = Settings.Tool, Pen = Pen, ShapeKind = Settings.ShapeKind, InkHex = InkHex,
+                Pointer = Settings.Pointer, StampKind = Settings.StampKind, Stamps = Settings.Stamps,
+                Collapsed = collapsed, Full = FullBar,
+                CanUndo = Stage.CanUndo, CanRedo = Stage.CanRedo, HasInk = Stage.HasInk,
+                OnBoard = book.OnBoard, Board = Stage.Board, BoardLabel = Catalog.Label(Catalog.Boards, Stage.Board),
+                PageLabel = book.PageLabel, OnFirst = book.OnFirst, OnLast = book.OnLast,
+                BoardKey = WithKey(Settings.BoardKey), ClearKey = WithKey(Settings.ClearKey),
+            };
+        }
+
+        List<ToolButton> MainButtons() { return BarLayout.Bar(BarNow()); }
 
         static string BoardShortName(string id, string fallback)
         {
@@ -139,6 +279,11 @@ namespace PhanTrang
         {
             switch (id)
             {
+                case "extra": return BarLayout.More(BarNow());
+                case "tool:draw":
+                case "tool:hl":
+                case "tool:vanish":
+                    return BarLayout.PenChoices(BarNow());
                 case "tool:shape":
                     return Catalog.Shapes.Select(s => Sized(Btn("shape:" + s[0], "shape:" + s[0], s[1], s[0] == Settings.ShapeKind), 92)).ToList();
                 case "color":
@@ -179,6 +324,7 @@ namespace PhanTrang
         {
             if (tool != Settings.Tool) Usage.Count("tool." + tool);
             if (WritingTools.Contains(tool)) Settings.WriteTool = tool;
+            if (IsPen(tool)) penKind = tool;
             Settings.Tool = tool;
             if (tool == "type") OpenTyping(); else CloseTyping();
             UpdateInput();
@@ -186,6 +332,9 @@ namespace PhanTrang
 
         void OnToolbar(string id)
         {
+            string countKey;
+            id = BarLayout.Unwrap(id, out countKey);   // a press from the «Thêm» row: counted, then handled like the bar's own button
+            if (countKey != null) Usage.Count(countKey);
             int colon = id.IndexOf(':');
             string kind = colon < 0 ? id : id.Substring(0, colon), arg = colon < 0 ? "" : id.Substring(colon + 1);
             if (kind == "more") { toolbar.ToggleChoices(arg); return; }
@@ -239,6 +388,7 @@ namespace PhanTrang
                     SetTool(IsPen(arg) && Settings.Tool == arg ? "mouse" : arg);
                     if (arg == "image" && !Stage.Current.Marks.OfType<PictureMark>().Any()) AddImage();   // nothing to arrange yet: pick one
                     return;
+                case "pen": if (IsPen(arg)) SetTool(arg); return;   // from the ⌄ of «Vẽ tay»: always takes that pen
                 case "look": Settings.Pointer = arg; SetTool("pointer"); return;
                 case "shape": Settings.ShapeKind = arg; SetTool("shape"); return;
                 case "stamp": Settings.StampKind = arg; SetTool("stamp"); return;

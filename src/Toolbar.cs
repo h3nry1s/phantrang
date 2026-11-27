@@ -42,6 +42,8 @@ namespace PhanTrang
     {
         public Func<List<ToolButton>> MainButtons;
         public Func<string, List<ToolButton>> ChoiceButtons;
+        /// <summary>For a row of choices with no button of its own on the bar: the button it opens above (the lesson menu: the board chip).</summary>
+        public Func<string, string> ChoiceParent = BarLayout.ParentOf;
         public Action<string> Pressed;
 
         /// <summary>A laid-out row: its buttons, where each one is, and the tray around them.</summary>
@@ -108,7 +110,7 @@ namespace PhanTrang
         double opacity, wantOpacity;
 
         // sizes in pixels at the current scale
-        int btnW, btnH, spacing, inset, dividerW, trayH, rowGap, noticeH, chevronW, gripW;
+        int btnH, spacing, inset, trayH, rowGap, noticeH, gripW;   // widths: WidthAt
 
         // dragging the bar by its grip (or any empty part of the tray)
         bool dragging, dragMoved;
@@ -290,14 +292,11 @@ namespace PhanTrang
 
         void Measure()
         {
-            btnW = Px(Labels ? 64 : 46);
             btnH = Px(Labels ? 56 : 46);
             spacing = Px(2);
             inset = Px(8);
-            dividerW = Px(13);
             rowGap = Px(10);
             noticeH = Px(34);
-            chevronW = Px(18);
             gripW = Px(16);
             trayH = btnH + 2 * inset;
         }
@@ -307,24 +306,44 @@ namespace PhanTrang
         Font NoticeFont(bool bold) { return Fonts.Get(bold ? "uiSemi" : "ui", (float)Math.Round(13 * k)); }
 
         /// <summary>The ⌄ part; on the board chip it is wider, so it reads as its own button.</summary>
-        int ChevronW(ToolButton b) { return b.Group == "board" ? Px(34) : chevronW; }
+        int ChevronW(ToolButton b) { return ChevronAt(b, k); }
+        static int ChevronAt(ToolButton b, double k) { return Scale(b.Group == "board" ? 34 : 18, k); }
 
-        int WidthOf(ToolButton b, Graphics measure, Font inline)
+        static int Scale(double v, double k) { return (int)Math.Round(v * k); }
+
+        int WidthOf(ToolButton b, Graphics measure, Font inline) { return WidthAt(b, k, Labels, measure, inline); }
+
+        /// <summary>A button's width at scale k (the sizes of <see cref="Measure"/>).</summary>
+        static int WidthAt(ToolButton b, double k, bool labels, Graphics measure, Font inline)
         {
-            if (b.Divider) return dividerW;
-            if (b.Width > 0) return Px(b.Width);
-            int extra = b.Split ? ChevronW(b) : 0;
+            if (b.Divider) return Scale(13, k);
+            if (b.Width > 0) return Scale(b.Width, k);
+            int extra = b.Split ? ChevronAt(b, k) : 0;
             if (b.Inline)
             {
                 float text = measure.MeasureString(b.Label ?? "", inline, PointF.Empty, StringFormat.GenericTypographic).Width;
-                return (int)Math.Ceiling(Px(12) + Px(22) + Px(8) + text + Px(14)) + extra;
+                return (int)Math.Ceiling(Scale(12, k) + Scale(22, k) + Scale(8, k) + text + Scale(14, k)) + extra;
             }
-            return b.IconOnly ? Px(44) : btnW + extra;
+            return b.IconOnly ? Scale(44, k) : Scale(labels ? 64 : 46, k) + extra;
         }
 
         List<int> Widths(Row row, Graphics measure, Font inline) { return row.Buttons.Select(b => WidthOf(b, measure, inline)).ToList(); }
 
-        int RowWidth(List<int> widths, bool grip = false) { return widths.Count == 0 ? 0 : 2 * inset + widths.Sum() + spacing * (widths.Count - 1) + (grip ? gripW : 0); }
+        int RowWidth(List<int> widths, bool grip = false) { return RowWidthAt(widths, k, grip); }
+
+        static int RowWidthAt(List<int> widths, double k, bool grip)
+        {
+            return widths.Count == 0 ? 0 : 2 * Scale(8, k) + widths.Sum() + Scale(2, k) * (widths.Count - 1) + (grip ? Scale(16, k) : 0);
+        }
+
+        /// <summary>Width in pixels of the bar (with its grip) holding 'buttons' at 100 % scale, before any shrinking to fit the screen.</summary>
+        public static int NaturalWidth(List<ToolButton> buttons, bool labels)
+        {
+            using (var scratch = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(scratch))
+            using (var inline = Fonts.Get("uiSemi", 14))
+                return RowWidthAt(buttons.Select(b => WidthAt(b, 1, labels, g, inline)).ToList(), 1, true);
+        }
 
         /// <summary>Lays the buttons of 'row' left to right inside a tray at (x, y).</summary>
         void Lay(Row row, List<int> widths, int x, int y, bool grip = false)
@@ -373,8 +392,8 @@ namespace PhanTrang
             choices.Tray = Rectangle.Empty;
             if (choices.Buttons.Count > 0)
             {
-                // the choices open above the button they belong to (the lesson menu belongs to the board chip)
-                string owner = openChoices == "lesson" ? "board" : openChoices;
+                // the choices open above the button they belong to (or the one it sits under: the lesson menu, the board chip)
+                string owner = Owner(openChoices);
                 int i = main.Buttons.FindIndex(b => b.Id == owner);
                 int centre = i >= 0 ? main.Boxes[i].Left + main.Boxes[i].Width / 2 : W / 2;
                 int width = RowWidth(choiceW);
@@ -455,9 +474,18 @@ namespace PhanTrang
 
         bool Hovering(Row row, int i, bool chevron) { return hover != null && hover.Row == row && hover.Index == i && hover.Chevron == chevron; }
 
+        /// <summary>The bar button a row of choices belongs to: its own, else the nearest parent that is on the bar.</summary>
+        string Owner(string choices)
+        {
+            for (string id = choices; id != null; id = ChoiceParent == null ? null : ChoiceParent(id))
+                if (main.Buttons.Any(b => b.Id == id)) return id;
+            return null;
+        }
+
         void PaintRow(Graphics g, Row row)
         {
             PaintGroups(g, row);
+            string open = row.IsChoices ? null : Owner(openChoices);
             using (var small = LabelFont())
             using (var inline = InlineFont())
                 for (int i = 0; i < row.Buttons.Count; i++)
@@ -465,7 +493,7 @@ namespace PhanTrang
                     var b = row.Buttons[i];
                     if (b.Divider) PaintDivider(g, row.Boxes[i]);
                     else PaintButton(g, b, row.Boxes[i], Hovering(row, i, false) && !b.Off, Hovering(row, i, true) && !b.Off,
-                        !row.IsChoices && openChoices != null && b.Id == (openChoices == "lesson" ? "board" : openChoices), small, inline);
+                        !row.IsChoices && openChoices != null && b.Id == open, small, inline);
                 }
         }
 

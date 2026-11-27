@@ -808,6 +808,90 @@ static class T
             Near(-100, q.X, 0.01, "x"); Near(100, q.Y, 0.01, "y");
         });
 
+        Console.WriteLine("\nThanh công cụ gọn");
+        Func<bool, string, BarState> bar = (onBoard, tool) => new BarState
+        {
+            Tool = tool, OnBoard = onBoard, Board = onBoard ? "green" : "none", BoardLabel = onBoard ? "Bảng xanh" : "Bảng",
+            PageLabel = "1 / 2", OnFirst = true, OnLast = false, Stamps = Catalog.Stamps.Select(s => s[0]).ToList(),
+        };
+        Func<List<ToolButton>, List<string>> buttonIds = row => row.Where(b => !b.Divider).Select(b => b.Id).ToList();
+        Func<List<ToolButton>, int> counted = row => buttonIds(row).Count(id => id != "prev" && id != "page" && id != "next");
+        Run("chế độ Viết: 12 nút trên bảng (không tính lật trang), ngoài bảng không hơn", () =>
+        {
+            var on = BarLayout.Bar(bar(true, "draw"));
+            Eq("mode:mouse mode:point mode:write tool:type tool:draw tool:eraser color undo board prev page next extra collapse exit",
+                string.Join(" ", buttonIds(on)), "các nút");
+            Eq(12, counted(on), "trên bảng");
+            Check(counted(BarLayout.Bar(bar(false, "type"))) <= 12, "ngoài bảng ≤ 12");
+            Check(counted(BarLayout.Bar(bar(true, "mouse"))) <= 12, "chế độ Chuột ≤ 12");
+        });
+        Run("mọi nút của thanh đầy đủ vẫn tới được (qua ⌄ Vẽ tay hoặc «Thêm»)", () =>
+        {
+            foreach (bool onBoard in new[] { true, false })
+            {
+                var s = bar(onBoard, "draw");
+                var reach = new HashSet<string>(buttonIds(BarLayout.Bar(s)));
+                string count;
+                foreach (var b in BarLayout.More(s).Where(b => !b.Divider)) reach.Add(BarLayout.Unwrap(b.Id, out count));
+                foreach (var b in BarLayout.PenChoices(s)) reach.Add("tool:" + b.Id.Substring(4));
+                s.Full = true;
+                var full = buttonIds(BarLayout.Bar(s));
+                Check(full.Contains("tool:vanish") && full.Contains("class") && full.Contains("redo"), "thanh đầy đủ còn đủ nút");
+                Eq(onBoard, full.Contains("tool:image"), "Ảnh chỉ trên bảng");
+                foreach (var id in full) Check(reach.Contains(id), (onBoard ? "trên bảng" : "ngoài bảng") + " thiếu đường tới " + id);
+            }
+        });
+        Run("nút Vẽ tay hiện kiểu nét đang dùng, hoặc kiểu dùng gần nhất", () =>
+        {
+            var pen = BarLayout.Bar(bar(true, "vanish")).First(b => b.Id != null && b.Id.StartsWith("tool:") && b.Split);
+            Eq("tool:vanish", pen.Id, "id"); Eq("Vẽ tạm", pen.Label, "nhãn"); Eq("vanish", pen.Icon, "icon"); Check(pen.On, "đang chọn");
+            var s = bar(true, "mouse"); s.Pen = "hl";
+            pen = BarLayout.Bar(s).First(b => b.Id != null && b.Id.StartsWith("tool:") && b.Split);
+            Eq("tool:hl", pen.Id, "nhớ Dạ quang"); Check(!pen.On, "không sáng khi đang ở Chuột");
+            Eq("Bút Dạ quang Vẽ tạm", string.Join(" ", BarLayout.PenChoices(s).Select(b => b.Label)), "lựa chọn ⌄");
+        });
+        Run("«Thêm» sáng khi đang dùng Hình/Ảnh; Chấm bài hiện tab khi đang chấm", () =>
+        {
+            Check(BarLayout.Bar(bar(true, "shape")).First(b => b.Id == "extra").On, "Hình");
+            Check(!BarLayout.Bar(bar(true, "draw")).First(b => b.Id == "extra").On, "Vẽ tay");
+            Check(!buttonIds(BarLayout.Bar(bar(true, "draw"))).Contains("mode:grade"), "không chấm: không có tab");
+            var grade = BarLayout.Bar(bar(true, "stamp"));
+            Check(grade.Any(b => b.Id == "mode:grade" && b.On), "đang chấm: tab sáng");
+            Check(grade.Any(b => b.Id != null && b.Id.StartsWith("stamp:")), "hàng dấu");
+        });
+        Run("bấm từ «Thêm»: đổi về nút thường và đếm more.<tên> hợp lệ", () =>
+        {
+            string count;
+            Eq("tool:shape", BarLayout.Unwrap("x:tool:shape", out count), "Hình"); Eq("more.shape", count, "khoá");
+            Eq("more:class", BarLayout.Unwrap("more:x:class", out count), "⌄ Lớp học"); Eq("more.class", count, "khoá");
+            Eq("mode:grade", BarLayout.Unwrap("x:mode:grade", out count), "Chấm bài"); Eq("more.grade", count, "khoá");
+            Eq("tool:draw", BarLayout.Unwrap("tool:draw", out count), "nút thường"); Eq(null, count, "không đếm");
+            Eq("more:color", BarLayout.Unwrap("more:color", out count), "⌄ Màu"); Eq(null, count, "không đếm");
+            var keys = BarLayout.More(bar(true, "draw")).Where(b => !b.Divider).Select(b => { string k; BarLayout.Unwrap(b.Id, out k); return k; }).ToList();
+            Eq("more.grade more.shape more.image more.class more.redo more.clear", string.Join(" ", keys), "các khoá");
+            string json = Usage.Payload("id", "1", "store", "10", keys.ToDictionary(k => k, k => 1));
+            foreach (var k in keys) Check(json.Contains("\"" + k + "\":1"), k + " qua được bộ lọc khoá");
+        });
+        Run("hàng lựa chọn không có nút riêng mở phía trên nút cha có trên thanh", () =>
+        {
+            var main = buttonIds(BarLayout.Bar(bar(true, "draw")));
+            foreach (var id in new[] { "tool:shape", "tool:image", "class", "lesson" })
+                Check(main.Contains(BarLayout.ParentOf(id)), id + " → " + BarLayout.ParentOf(id));
+            Eq(null, BarLayout.ParentOf("color"), "Màu có nút riêng");
+        });
+        Run("thanh vừa một hàng ở màn 1280 px (100 %), cả hàng «Thêm»", () =>
+        {
+            var s = bar(true, "vanish"); s.PageLabel = "12 / 12";
+            s.BoardLabel = Catalog.Boards.Select(b => b[1]).OrderByDescending(l => l.Length).First();
+            int room = 1280 - 24;
+            int w = Toolbar.NaturalWidth(BarLayout.Bar(s), true);
+            Check(w <= room, "thanh chính " + w + " px > " + room);
+            Check(Toolbar.NaturalWidth(BarLayout.Bar(s), false) <= w, "không nhãn thì hẹp hơn");
+            Check(Toolbar.NaturalWidth(BarLayout.More(s), true) <= room, "hàng «Thêm»");
+            s.Full = true;
+            Check(Toolbar.NaturalWidth(BarLayout.Bar(s), true) > w, "thanh gọn hẹp hơn thanh đầy đủ");
+        });
+
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
