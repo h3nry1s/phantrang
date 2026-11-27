@@ -244,6 +244,12 @@ namespace PhanTrang
             }
             else p.Row("Mở cùng Windows", "Phấn Trắng chờ sẵn ở khay hệ thống mỗi khi bật máy.", Switch(Settings.LaunchAtLogin, v => Settings.LaunchAtLogin = v));
             p.Row("Luôn hiện thanh công cụ", "Tắt thì thanh chỉ hiện khi đưa chuột xuống đáy màn hình.", Switch(Settings.ToolbarAlways, v => Settings.ToolbarAlways = v));
+            var layouts = new[] { "compact", "full" };
+            p.Row("Thanh công cụ", "Gọn: các nút ít dùng nằm trong nút Thêm.", Pick(new[] { "Gọn", "Đầy đủ" }, Math.Max(0, Array.IndexOf(layouts, Settings.ToolbarLayout)), i =>
+            {
+                if (layouts[i] != Settings.ToolbarLayout) Usage.Count("bar." + layouts[i]);
+                Settings.ToolbarLayout = layouts[i];   // Settings.Changed rebuilds the bar at once
+            }));
             p.Row("Chữ dưới mỗi nút", "Tắt để thanh công cụ gọn hơn.", Switch(Settings.ToolbarLabels, v => Settings.ToolbarLabels = v));
             var barSizes = new[] { "s", "m", "l", "xl" };
             p.Row("Cỡ thanh công cụ", null, Pick(new[] { "Nhỏ", "Vừa", "Lớn", "Rất lớn" }, Array.IndexOf(barSizes, Settings.ToolbarSize), i => Settings.ToolbarSize = barSizes[i]));

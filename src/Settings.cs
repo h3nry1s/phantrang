@@ -61,7 +61,9 @@ namespace PhanTrang
         static readonly Dictionary<string, string> store = new Dictionary<string, string>(StringComparer.Ordinal);
         public static event Action Changed;
 
-        public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PhanTrang"); } }
+        static string dir;
+        /// <summary>The folder of caidat.ini and the app's other files (the self-tests point it at a temporary folder).</summary>
+        public static string Dir { get { return dir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PhanTrang"); } set { dir = value; } }
         static string IniPath { get { return Path.Combine(Dir, "caidat.ini"); } }
 
         public static void Load()
@@ -206,6 +208,12 @@ namespace PhanTrang
         public static string ExportFolder { get { return Text("exportDir", ""); } set { Put("exportDir", value ?? "", false); } }
 
         // ---- toolbar and typing panel: size and place ----
+
+        /// <summary>
+        /// Toolbar layout: compact (the rarer tools under «Thêm») | full (every tool on the bar). Compact for everyone,
+        /// also after an update from a version without this setting; the teacher picks full in Cài đặt › Chung.
+        /// </summary>
+        public static string ToolbarLayout { get { return OneOf("toolbarLayout", "compact", new[] { "compact", "full" }); } set { Put("toolbarLayout", value); } }
 
         /// <summary>Toolbar size: s | m | l | xl.</summary>
         public static string ToolbarSize { get { return OneOf("toolbarSize", "m", new[] { "s", "m", "l", "xl" }); } set { Put("toolbarSize", value); } }

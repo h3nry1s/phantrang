@@ -234,8 +234,8 @@ namespace PhanTrang
         string penKind;
         string Pen { get { return penKind ?? (IsPen(Settings.WriteTool) ? Settings.WriteTool : "draw"); } }
 
-        /// <summary>Compact bar (with «Thêm») or the full one. Compact for everyone for now; a setting can switch it later.</summary>
-        bool FullBar { get { return false; } }
+        /// <summary>Compact bar (with «Thêm», the default) or the full one, as chosen in Cài đặt › Chung.</summary>
+        bool FullBar { get { return Settings.ToolbarLayout == "full"; } }
 
         static string WithKey(KeyCombo k) { return k.IsNone ? "" : " · " + k.Display.Replace(" + ", "+"); }
 

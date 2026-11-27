@@ -879,6 +879,40 @@ static class T
                 Check(main.Contains(BarLayout.ParentOf(id)), id + " → " + BarLayout.ParentOf(id));
             Eq(null, BarLayout.ParentOf("color"), "Màu có nút riêng");
         });
+        Run("Cài đặt «Thanh công cụ»: Gọn mặc định (máy mới và tệp cài đặt cũ), Đầy đủ lưu lại được", () =>
+        {
+            string folder = Path.Combine(Tmp, "caidat-thanh"), ini = Path.Combine(folder, "caidat.ini");
+            Directory.CreateDirectory(folder);
+            Settings.Dir = folder;
+            try
+            {
+                Settings.Load();
+                Eq("compact", Settings.ToolbarLayout, "máy mới, chưa có tệp");
+
+                // a caidat.ini written by a version without this setting
+                File.WriteAllLines(ini, new[] { "toolbarLabels=0", "toolbarSize=l", "welcomeShown=1", "tool=draw" }, Encoding.UTF8);
+                Settings.Load();
+                Eq("compact", Settings.ToolbarLayout, "người cũ cập nhật");
+                Eq("l", Settings.ToolbarSize, "cài đặt cũ còn nguyên");
+
+                Settings.ToolbarLayout = "full";
+                Check(File.ReadAllLines(ini).Contains("toolbarLayout=full"), "ghi vào caidat.ini");
+                Settings.Load();
+                Eq("full", Settings.ToolbarLayout, "đọc lại Đầy đủ");
+                Eq("l", Settings.ToolbarSize, "không mất cài đặt khác");
+                Settings.ToolbarLayout = "compact";
+                Settings.Load();
+                Eq("compact", Settings.ToolbarLayout, "đọc lại Gọn");
+
+                File.WriteAllLines(ini, new[] { "toolbarLayout=dayDu" }, Encoding.UTF8);
+                Settings.Load();
+                Eq("compact", Settings.ToolbarLayout, "giá trị lạ về Gọn");
+
+                string json = Usage.Payload("id", "1", "store", "10", new Dictionary<string, int> { { "bar.full", 1 }, { "bar.compact", 1 } });
+                Check(json.Contains("\"bar.full\":1") && json.Contains("\"bar.compact\":1"), "khoá đếm bar.* qua được bộ lọc");
+            }
+            finally { Settings.Dir = null; Settings.Load(); }
+        });
         Run("thanh vừa một hàng ở màn 1280 px (100 %), cả hàng «Thêm»", () =>
         {
             var s = bar(true, "vanish"); s.PageLabel = "12 / 12";
