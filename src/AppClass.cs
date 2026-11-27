@@ -19,29 +19,13 @@ namespace PhanTrang
             }
         }
 
-        static readonly string[][] ClassTools =
-        {
-            new[] { "timer", "Đếm ngược", "Đồng hồ đếm ngược, hết giờ có chuông" },
-            new[] { "picker", "Gọi tên", "Gọi tên ngẫu nhiên từ danh sách lớp" },
-            new[] { "groups", "Chia nhóm", "Chia lớp thành nhóm ngẫu nhiên" },
-            new[] { "contest", "Thi đua", "Bảng điểm thi đua giữa các tổ, nhóm" },
-        };
+        static readonly string[][] ClassTools = BarLayout.ClassTools;
+        static readonly string[][] Instruments = BarLayout.Instruments;
 
-        static readonly string[][] Instruments =
-        {
-            new[] { "ruler", "ruler", "Thước kẻ", "Kéo để dời, núm vàng để xoay. Vẽ sát mép thước thành đường thẳng" },
-            new[] { "protractor", "protractor", "Đo góc", "Thước đo góc: núm vàng để xoay" },
-            new[] { "set45", "setsquare", "Ê-ke 45°", "Ê-ke vuông cân" },
-            new[] { "set30", "setsquare", "Ê-ke 30°", "Ê-ke 30° – 60°" },
-            new[] { "compass", "compass", "Com-pa", "Kéo đầu phấn để vẽ cung tròn, kéo chân để mở rộng" },
-        };
-
+        /// <summary>The «Lớp học» row: the class picker, the activities (lit while their card is open), the instruments (lit while out).</summary>
         List<ToolButton> ClassChoices()
         {
-            var list = ClassTools.Select(t => new ToolButton { Id = "class:" + t[0], Icon = t[0], Label = t[1], Tip = t[2], Width = 84, On = cards.Any(c => c.Tag as string == t[0]) }).ToList();
-            list.Add(ToolButton.Line());
-            list.AddRange(Instruments.Select(t => new ToolButton { Id = "class:" + t[0], Icon = t[1], Label = t[2], Tip = t[3], Width = 80, On = geo.Has(t[0]) }));
-            return list;
+            return BarLayout.ClassRow(CurrentClassName, id => cards.Any(c => c.Tag as string == id) || (Instruments.Any(t => t[0] == id) && geo.Has(id)));
         }
 
         /// <summary>A "Lớp học" choice: open (or bring forward) a card, or put an instrument out / away.</summary>
@@ -92,6 +76,7 @@ namespace PhanTrang
             card.Closing2 += c => { cards.Remove(c); toolbar.Rebuild(); };
             cards.Add(card);
             card.Show();
+            if (card is TimerCard) WatchCountdown();
             toolbar.Rebuild();
             if (on) { Restack(); Frame(); }
         }
@@ -168,5 +153,77 @@ namespace PhanTrang
 
         /// <summary>Raised when the class being taught, its name or its list changes (to update a label).</summary>
         public event Action ClassChanged { add { ClassBook.Changed += value; } remove { ClassBook.Changed -= value; } }
+
+        // ---- the «Lớp học» button on the bar (YC-018): its class label, the countdown badge, the class picker ----
+
+        bool classWatched;
+
+        /// <summary>The class name for the bar; the first time, the bar starts following class changes.</summary>
+        string ClassOnBar()
+        {
+            if (!classWatched)
+            {
+                classWatched = true;
+                ClassChanged += () => { if (toolbar != null) toolbar.Rebuild(); };
+            }
+            return CurrentClassName;
+        }
+
+        /// <summary>Seconds left on a running countdown card (the least, if several), or -1.</summary>
+        double TimerLeft
+        {
+            get
+            {
+                double left = -1;
+                foreach (var t in cards.OfType<TimerCard>())
+                {
+                    double s = t.SecondsLeft;
+                    if (s >= 0 && (left < 0 || s < left)) left = s;
+                }
+                return left;
+            }
+        }
+
+        System.Windows.Forms.Timer badgeTicker;
+        string badgeShown;
+
+        /// <summary>While a countdown card is open, redraws the bar each time the badge's text changes (once a second while it runs).</summary>
+        void WatchCountdown()
+        {
+            if (badgeTicker != null) return;
+            badgeShown = BarLayout.Badge(TimerLeft);
+            badgeTicker = new System.Windows.Forms.Timer { Interval = 250 };
+            badgeTicker.Tick += (s, e) =>
+            {
+                bool open = cards.OfType<TimerCard>().Any();
+                string now = open ? BarLayout.Badge(TimerLeft) : null;
+                if (now != badgeShown) { badgeShown = now; toolbar.Rebuild(); }
+                if (!open) { badgeTicker.Stop(); badgeTicker.Dispose(); badgeTicker = null; }
+            };
+            badgeTicker.Start();
+        }
+
+        /// <summary>The window the «Lớp mới…» dialog of the bar's class menu belongs to (never shown; the dialog is topmost itself).</summary>
+        Form classMenuOwner;
+
+        /// <summary>«Đang dạy · Lớp 6A ⌄» in the «Lớp học» row: the class menu (classes, «Lớp mới…», «Sửa danh sách…») just above it.</summary>
+        void ShowClassPicker()
+        {
+            var box = toolbar.ScreenBoxOf(BarLayout.ClassPick);   // read before the row closes
+            if (box.IsEmpty) { var p = Cursor.Position; box = new Rectangle(p.X, p.Y, 1, 1); }
+            if (classMenuOwner == null || classMenuOwner.IsDisposed)
+                classMenuOwner = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Size = new Size(1, 1), StartPosition = FormStartPosition.Manual, Opacity = 0 };
+            var made = classMenuOwner.Handle;   // so the menu can be disposed through it once closed
+            var area = Win32.ScreenAt(box.X, box.Y).Work;
+            classMenuOwner.Location = new Point(area.Left + area.Width / 2, area.Top + area.Height / 3);
+            var picker = ClassSwitcher.Menu(classMenuOwner, (float)CardScale, EditRoster);
+            picker.Opened += (s, e) => MenuShown(true);
+            picker.Closed += (s, e) =>
+            {
+                MenuShown(false);
+                classMenuOwner.BeginInvoke(new Action(picker.Dispose));
+            };
+            picker.Show(new Point(box.Left, box.Top - 4), ToolStripDropDownDirection.AboveRight);
+        }
     }
 }

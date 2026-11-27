@@ -162,6 +162,7 @@ namespace PhanTrang
             menu.Items.Add(Entry(on && Stage.Book.OnBoard ? "Đóng bảng" : "Mở bảng", ToggleBoard, "board", ShortcutText(Settings.BoardKey)));
             menu.Items.Add(LessonMenu());
             menu.Items.Add(ClassMenu());
+            if (on) menu.Items.Add(Entry(collapsed ? "Mở rộng thanh công cụ" : "Thu gọn thanh công cụ", ToggleCollapse, collapsed ? "expand" : "collapse"));
             if (on && Stage.HasInk) menu.Items.Add(Entry("Xoá hết nét", ClearInk, "clear", ShortcutText(Settings.ClearKey)));
 
             menu.Items.Add(new ToolStripSeparator());

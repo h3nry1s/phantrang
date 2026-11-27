@@ -1060,7 +1060,7 @@ static class T
         Run("chế độ Viết: 12 nút trên bảng (không tính lật trang), ngoài bảng không hơn", () =>
         {
             var on = BarLayout.Bar(bar(true, "draw"));
-            Eq("mode:mouse mode:point mode:write tool:type tool:draw tool:eraser color undo board prev page next extra collapse exit",
+            Eq("mode:mouse mode:point mode:write tool:type tool:draw tool:eraser color undo board prev page next class extra exit",
                 string.Join(" ", buttonIds(on)), "các nút");
             Eq(12, counted(on), "trên bảng");
             Check(counted(BarLayout.Bar(bar(false, "type"))) <= 12, "ngoài bảng ≤ 12");
@@ -1075,6 +1075,7 @@ static class T
                 string count;
                 foreach (var b in BarLayout.More(s).Where(b => !b.Divider)) reach.Add(BarLayout.Unwrap(b.Id, out count));
                 foreach (var b in BarLayout.PenChoices(s)) reach.Add("tool:" + b.Id.Substring(4));
+                reach.Add(BarLayout.GripPress(BarLayout.Bar(s)));   // Thu gọn: double-click the grip
                 s.Full = true;
                 var full = buttonIds(BarLayout.Bar(s));
                 Check(full.Contains("tool:vanish") && full.Contains("class") && full.Contains("redo"), "thanh đầy đủ còn đủ nút");
@@ -1109,14 +1110,14 @@ static class T
             Eq("tool:draw", BarLayout.Unwrap("tool:draw", out count), "nút thường"); Eq(null, count, "không đếm");
             Eq("more:color", BarLayout.Unwrap("more:color", out count), "⌄ Màu"); Eq(null, count, "không đếm");
             var keys = BarLayout.More(bar(true, "draw")).Where(b => !b.Divider).Select(b => { string k; BarLayout.Unwrap(b.Id, out k); return k; }).ToList();
-            Eq("more.grade more.shape more.image more.class more.redo more.clear more.update", string.Join(" ", keys), "các khoá");
+            Eq("more.grade more.shape more.image more.redo more.clear more.update", string.Join(" ", keys), "các khoá");
             string json = Usage.Payload("id", "1", "store", "10", keys.ToDictionary(k => k, k => 1));
             foreach (var k in keys) Check(json.Contains("\"" + k + "\":1"), k + " qua được bộ lọc khoá");
         });
         Run("hàng lựa chọn không có nút riêng mở phía trên nút cha có trên thanh", () =>
         {
             var main = buttonIds(BarLayout.Bar(bar(true, "draw")));
-            foreach (var id in new[] { "tool:shape", "tool:image", "class", "lesson" })
+            foreach (var id in new[] { "tool:shape", "tool:image", "lesson" })
                 Check(main.Contains(BarLayout.ParentOf(id)), id + " → " + BarLayout.ParentOf(id));
             Eq(null, BarLayout.ParentOf("color"), "Màu có nút riêng");
         });
@@ -1165,6 +1166,92 @@ static class T
             Check(Toolbar.NaturalWidth(BarLayout.More(s), true) <= room, "hàng «Thêm»");
             s.Full = true;
             Check(Toolbar.NaturalWidth(BarLayout.Bar(s), true) > w, "thanh gọn hẹp hơn thanh đầy đủ");
+        });
+
+        Console.WriteLine("\nLớp học trên thanh (YC-018)");
+        Run("thanh Gọn: 12 nút có «Lớp học» vàng ngay trước «Thêm», không còn «Thu gọn»; «Thêm» không có Lớp học", () =>
+        {
+            foreach (var tool in new[] { "draw", "type", "mouse", "pointer", "stamp" })
+                foreach (bool onBoard in new[] { true, false })
+                {
+                    var row = BarLayout.Bar(bar(onBoard, tool));
+                    var ids = buttonIds(row);
+                    string where = tool + (onBoard ? " trên bảng" : " ngoài bảng");
+                    Check(!ids.Contains("collapse"), where + ": không có Thu gọn");
+                    Eq(1, ids.Count(id => id == "class"), where + ": một nút Lớp học");
+                    Check(row.First(b => b.Id == "class").Accent, where + ": nút vàng");
+                    Eq(ids.IndexOf("class") + 1, ids.IndexOf("extra"), where + ": ngay trước Thêm");
+                }
+            Eq(12, counted(BarLayout.Bar(bar(true, "draw"))), "12 nút (không tính lật trang)");
+            foreach (bool onBoard in new[] { true, false })
+                Check(!BarLayout.More(bar(onBoard, "draw")).Any(b => b.Id != null && b.Id.Contains("class")), "«Thêm» không có Lớp học");
+        });
+        Run("nhãn «Lớp học» theo lớp đang dạy; hàng Lớp học: Đang dạy · lớp, 4 hoạt động icon to, 5 đồ dùng", () =>
+        {
+            Eq("Lớp học", BarLayout.ClassLabel(null), "chưa có lớp");
+            Eq("Lớp học", BarLayout.ClassLabel("  "), "tên trống");
+            Eq("Lớp 6A", BarLayout.ClassLabel("6A"), "6A");
+            Eq("Lớp của tôi", BarLayout.ClassLabel("Lớp của tôi"), "tên đã có chữ Lớp");
+            Eq("lớp 7B", BarLayout.ClassLabel(" lớp 7B "), "chữ thường, bỏ cách");
+            var s = bar(true, "draw");
+            Eq("Lớp học", BarLayout.Bar(s).First(b => b.Id == "class").Label, "thanh: chưa có lớp");
+            s.ClassName = "6A";
+            Eq("Lớp 6A", BarLayout.Bar(s).First(b => b.Id == "class").Label, "thanh: Lớp 6A");
+            s.Full = true;
+            var full = BarLayout.Bar(s).First(b => b.Id == "class");
+            Check(full.Accent && full.Label == "Lớp 6A", "thanh Đầy đủ: cùng nút vàng, cùng tên lớp");
+
+            var row = BarLayout.ClassRow("6A", id => id == "timer" || id == "ruler");
+            Eq("class:pick class:timer class:picker class:groups class:contest class:ruler class:protractor class:set45 class:set30 class:compass",
+                string.Join(" ", buttonIds(row)), "các nút");
+            Eq("Đang dạy · Lớp 6A", row[0].Label, "chọn lớp");
+            Check(row[0].OpensMenu && row[0].Id == BarLayout.ClassPick, "chọn lớp mở menu lớp");
+            Eq("Đang dạy · Chưa có lớp", BarLayout.ClassRow(null, null)[0].Label, "chưa có lớp");
+            Check(row.Where(b => b.Id != null && new[] { "class:timer", "class:picker", "class:groups", "class:contest" }.Contains(b.Id)).All(b => b.Big), "4 hoạt động icon to");
+            Check(!row.First(b => b.Id == "class:ruler").Big, "đồ dùng icon thường");
+            Check(row.First(b => b.Id == "class:timer").On && row.First(b => b.Id == "class:ruler").On && !row.First(b => b.Id == "class:picker").On, "sáng khi đang mở");
+            Check(Toolbar.NaturalWidth(BarLayout.ClassRow("Lớp của tôi", null), true) <= 1280 - 24, "hàng Lớp học vừa màn 1280 px");
+            s.Full = false;
+            Check(Toolbar.NaturalWidth(BarLayout.Bar(s), true) <= 1280 - 24, "thanh Gọn có Lớp 6A vừa 1280 px");
+        });
+        Run("huy hiệu đếm ngược trên «Lớp học»: mm:ss khi đang đếm, không có khi không đếm", () =>
+        {
+            Eq(null, BarLayout.Badge(-1), "không đếm");
+            Eq("00:00", BarLayout.Badge(0), "hết giờ");
+            Eq("00:59", BarLayout.Badge(58.3), "làm tròn lên");
+            Eq("05:00", BarLayout.Badge(300), "5 phút");
+            Eq("99:59", BarLayout.Badge(99 * 60 + 59), "tối đa");
+            Eq("99:59", BarLayout.Badge(1e6), "chặn trên");
+            var s = bar(true, "draw");
+            Eq(null, BarLayout.Bar(s).First(b => b.Id == "class").Badge, "mặc định: không có");
+            s.TimerLeft = 75;
+            Eq("01:15", BarLayout.Bar(s).First(b => b.Id == "class").Badge, "thanh Gọn");
+            s.Full = true;
+            Eq("01:15", BarLayout.Bar(s).First(b => b.Id == "class").Badge, "thanh Đầy đủ");
+            var c = new Countdown(90);
+            c.Start(10);
+            Eq("01:20", BarLayout.Badge(c.Remaining(20)), "đang chạy: còn 80 giây");
+        });
+        Run("Thu gọn vẫn tới được: bấm đúp 6 chấm (thu gọn ↔ mở rộng), thanh Đầy đủ giữ nút", () =>
+        {
+            Eq("collapse", BarLayout.GripPress(BarLayout.Bar(bar(true, "draw"))), "thanh Gọn: thu gọn");
+            var shut = bar(true, "draw"); shut.Collapsed = true;
+            var collapsed = buttonIds(BarLayout.Bar(shut));
+            Check(collapsed.Contains("expand") && !collapsed.Contains("class"), "thanh thu gọn: Mở rộng, không Lớp học");
+            Eq("expand", BarLayout.GripPress(BarLayout.Bar(shut)), "đang thu gọn: mở rộng");
+            var full = bar(true, "draw"); full.Full = true;
+            Check(buttonIds(BarLayout.Bar(full)).Contains("collapse"), "thanh Đầy đủ còn nút Thu gọn");
+            var tray = new Rectangle(100, 500, 900, 72);
+            Check(BarPlace.OnGrip(tray, 28, 110, 530), "trên 6 chấm");
+            Check(!BarPlace.OnGrip(tray, 28, 140, 530), "qua 6 chấm: nút");
+            Check(!BarPlace.OnGrip(tray, 28, 110, 590), "ngoài thanh");
+            var size = new Size(4, 4);
+            Check(BarPlace.DoubleClick(1000, new Point(10, 10), 1300, new Point(11, 9), 500, size), "bấm đúp");
+            Check(!BarPlace.DoubleClick(1000, new Point(10, 10), 1600, new Point(10, 10), 500, size), "quá chậm");
+            Check(!BarPlace.DoubleClick(1000, new Point(10, 10), 1100, new Point(20, 10), 500, size), "lệch chỗ");
+            Check(BarPlace.DoubleClick(int.MaxValue - 50, new Point(0, 0), unchecked(int.MinValue + 50), new Point(0, 0), 500, size), "qua mốc TickCount");
+            string json = Usage.Payload("id", "1", "store", "10", new Dictionary<string, int> { { "bar.class", 1 } });
+            Check(json.Contains("\"bar.class\":1"), "khoá đếm bar.class qua được bộ lọc");
         });
 
         // ---------------- zoom: the controls (Ctrl + wheel, − / % / +, the hand) ----------------
@@ -1231,7 +1318,7 @@ static class T
             Check(!buttonIds(BarLayout.Bar(bar(false, "draw"))).Any(id => id.StartsWith("zoom:")), "ngoài bảng: không có nút");
             var row = BarLayout.Bar(zoomed(1, "draw"));
             var ids = buttonIds(row);
-            Eq("board prev page next zoom:out zoom:reset zoom:in extra", string.Join(" ", ids.Skip(ids.IndexOf("board")).Take(8)), "sau nút trang, trước «Thêm»");
+            Eq("board prev page next zoom:out zoom:reset zoom:in class", string.Join(" ", ids.Skip(ids.IndexOf("board")).Take(8)), "sau nút trang, trước «Lớp học»");
             Check(row.First(b => b.Id == "zoom:out").Off, "− tắt ở 100%");
             Check(!row.First(b => b.Id == "zoom:in").Off, "+ bật");
             Eq("100%", row.First(b => b.Id == "zoom:reset").Label, "nhãn 100%");
@@ -1492,7 +1579,9 @@ static class T
             Eq("extra", Toolbar.OwnerIn("tool:shape", compact, BarLayout.ParentOf), "Gọn: Hình mở trên «Thêm»");
             Eq("tool:shape", Toolbar.OwnerIn("tool:shape", full, BarLayout.ParentOf), "Đầy đủ: Hình dời lên nút Hình");
             Eq("class", Toolbar.OwnerIn("class", full, BarLayout.ParentOf), "Đầy đủ: Lớp học");
-            Eq("extra", Toolbar.OwnerIn("class", compact, BarLayout.ParentOf), "về Gọn: Lớp học dời lên «Thêm»");
+            Eq("class", Toolbar.OwnerIn("class", compact, BarLayout.ParentOf), "Gọn: Lớp học có nút riêng");
+            var shut = bar(true, "draw"); shut.Collapsed = true;
+            Eq(null, Toolbar.OwnerIn("class", BarLayout.Bar(shut), BarLayout.ParentOf), "thu gọn: hàng Lớp học đóng");
             Eq("board", Toolbar.OwnerIn("lesson", full, BarLayout.ParentOf), "Bài giảng vẫn dưới nút Bảng");
             Eq(null, Toolbar.OwnerIn("color", BarLayout.Bar(bar(true, "pointer")), BarLayout.ParentOf), "chế độ Chỉ không có Màu → đóng");
         });
@@ -1518,8 +1607,8 @@ static class T
                 Check(!last.Off && !last.OpensMenu, "bấm được, không mở hàng con");
                 Check(row[row.Count - 2].Divider, "có vạch ngăn trước Cập nhật");
             }
-            Eq("Chấm bài Hình Ảnh Lớp học Làm lại Xoá bảng Cập nhật", string.Join(" ", BarLayout.More(bar(true, "draw")).Where(b => !b.Divider).Select(b => b.Label)), "hàng «Thêm» trên bảng");
-            Eq("Chấm bài Hình Lớp học Làm lại Xoá bảng Cập nhật", string.Join(" ", BarLayout.More(bar(false, "draw")).Where(b => !b.Divider).Select(b => b.Label)), "hàng «Thêm» ngoài bảng");
+            Eq("Chấm bài Hình Ảnh Làm lại Xoá bảng Cập nhật", string.Join(" ", BarLayout.More(bar(true, "draw")).Where(b => !b.Divider).Select(b => b.Label)), "hàng «Thêm» trên bảng");
+            Eq("Chấm bài Hình Làm lại Xoá bảng Cập nhật", string.Join(" ", BarLayout.More(bar(false, "draw")).Where(b => !b.Divider).Select(b => b.Label)), "hàng «Thêm» ngoài bảng");
             string count;
             Eq("update", BarLayout.Unwrap("x:update", out count), "id thường"); Eq("more.update", count, "khoá");
             Eq(12, counted(BarLayout.Bar(bar(true, "draw"))), "thanh chính vẫn 12 nút");

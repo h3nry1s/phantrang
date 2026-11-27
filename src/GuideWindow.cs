@@ -145,9 +145,9 @@ namespace PhanTrang
                     lead("Phấn Trắng phủ một lớp trong suốt lên màn hình đang chiếu. Thầy cô chỉ bài, viết, chấm bài ngay trên slide hoặc trên bảng xanh. Tắt đi là màn hình trở lại như cũ.");
                     row("power", "Bật và tắt", "Nhấn " + toggle + ", bấm nút tròn ở góc dưới màn hình, hoặc bấm biểu tượng Phấn Trắng ở khay hệ thống rồi chọn “Bắt đầu dạy”. Muốn thoát hẳn, bấm biểu tượng ở khay hệ thống rồi chọn “Thoát Phấn Trắng”.");
                     row("exit", "Tắt nhanh bằng Esc", "Nét vẽ trên slide sẽ được xoá. Các trang bảng vẫn được giữ lại.");
-                    row("type", "Thanh công cụ ở đáy màn hình", "Thanh Gọn có sẵn các nút: Chuột, Chỉ, Viết, Gõ chữ, Vẽ tay, Khăn lau, Màu, Hoàn tác, Bảng, Thêm, Thu gọn, Tắt. Nút có ⌄ mở thêm lựa chọn.");
-                    row("more", "Nút Thêm", "Chứa các nút ít dùng: Chấm bài, Hình, Ảnh (khi đang mở bảng), Lớp học, Làm lại, Xoá bảng, Cập nhật (lấy bản mới từ Microsoft Store). Bấm Thêm, một hàng nút mở ra phía trên.");
-                    row("collapse", "Dời và thu gọn thanh", "Giữ 6 chấm ở đầu thanh để kéo đi chỗ khác. Bấm Thu gọn khi cần nhìn trọn slide, bấm Mở rộng để hiện lại.");
+                    row("type", "Thanh công cụ ở đáy màn hình", "Thanh Gọn có sẵn các nút: Chuột, Chỉ, Viết, Gõ chữ, Vẽ tay, Khăn lau, Màu, Hoàn tác, Bảng, Lớp học (nút vàng), Thêm, Tắt. Nút có ⌄ mở thêm lựa chọn.");
+                    row("more", "Nút Thêm", "Chứa các nút ít dùng: Chấm bài, Hình, Ảnh (khi đang mở bảng), Làm lại, Xoá bảng, Cập nhật (lấy bản mới từ Microsoft Store). Bấm Thêm, một hàng nút mở ra phía trên.");
+                    row("collapse", "Dời và thu gọn thanh", "Giữ 6 chấm ở đầu thanh để kéo đi chỗ khác. Bấm đúp vào 6 chấm (hoặc khay hệ thống › Thu gọn thanh công cụ) khi cần nhìn trọn slide; bấm Mở rộng hoặc bấm đúp lần nữa để hiện lại.");
                     row("gear", "Thanh Gọn hay Đầy đủ", "Vào Cài đặt › Chung › Thanh công cụ. Chọn Đầy đủ thì mọi nút nằm ngay trên thanh, không có nút Thêm.");
                     row("board", "Hai màn hình", "Kéo thanh công cụ sang màn hình kia: bảng vẽ đi theo thanh. Màn hình không có thanh dùng chuột bình thường.");
                     tip("Chưa nhớ nút nào làm gì? Rê chuột lên nút, tên nút hiện mờ trong chốc lát.");
@@ -198,7 +198,8 @@ namespace PhanTrang
                     break;
                 case "class":
                     h("Lớp học");
-                    lead("Bấm Thêm › Lớp học (thanh Đầy đủ: nút Lớp học): đồ dùng cho cả lớp cùng nhìn lên màn chiếu.");
+                    lead("Bấm nút vàng Lớp học trên thanh: đồ dùng cho cả lớp cùng nhìn lên màn chiếu. Nút ghi tên lớp đang dạy (Lớp 6A); khi đang đếm ngược, nút hiện số phút giây còn lại.");
+                    row("picker", "Đổi lớp", "Hàng Lớp học mở ra, bấm Đang dạy · Lớp 6A để chọn lớp khác, thêm lớp mới hoặc sửa danh sách tên.");
                     row("timer", "Đếm ngược", "Chọn 30 giây đến 15 phút, thêm bớt từng 10 giây hoặc 1 phút. Hết giờ có chuông.");
                     row("picker", "Gọi tên", "Bấm Quay để gọi ngẫu nhiên. Ai cũng được gọi một lần rồi mới quay lại từ đầu.");
                     row("groups", "Chia nhóm", "Chọn số nhóm rồi bấm Chia nhóm. Bấm “→ Thi đua” để các nhóm thành đội thi đua.");

@@ -300,6 +300,9 @@ namespace PhanTrang
 
         public TimerCard(double scale, Sounds sounds) : base("timer", "Đếm ngược", scale, new Size(420, 430)) { this.sounds = sounds; }
 
+        /// <summary>Seconds left while the countdown runs, else -1 (for the badge on the bar's «Lớp học» button).</summary>
+        public double SecondsLeft { get { return clock.Running ? clock.Remaining(Now) : -1; } }
+
         protected override void LayoutHits(Rectangle body)
         {
             float h = S(40), y2 = body.Bottom - h, y1 = y2 - h - S(8), y0 = y1 - h - S(8);

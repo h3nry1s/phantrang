@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -32,6 +32,12 @@ namespace PhanTrang
         public string Group;
         /// <summary>Width at 100 % scale when not the standard one.</summary>
         public int Width;
+        /// <summary>Chalk-yellow, so it stands out (the «Lớp học» button).</summary>
+        public bool Accent;
+        /// <summary>A small pill in its top right corner ("04:59", the countdown), or null.</summary>
+        public string Badge;
+        /// <summary>A bigger icon (the class activities).</summary>
+        public bool Big;
 
         public static ToolButton Line() { return new ToolButton { Divider = true }; }
     }
@@ -140,9 +146,10 @@ namespace PhanTrang
                 if (m.Msg == Win32.Wm.LButtonDown) StartDrag(x, y);
                 else if (m.Msg == Win32.Wm.LButtonUp)
                 {
-                    bool wasDrag = dragging;
+                    bool wasDrag = dragging, moved = dragMoved;
                     EndDrag();
                     if (!wasDrag) Click(x, y);
+                    else if (!moved) GripClick(x, y);
                 }
             };
         }
@@ -564,14 +571,43 @@ namespace PhanTrang
             using (var shape = Rounded(r, radius)) using (var b = new SolidBrush(c)) g.FillPath(b, shape);
         }
 
+        /// <summary>The chalk-yellow of an accent button, at rest and under the mouse (or open).</summary>
+        static readonly Color AccentSoft = Color.FromArgb(253, 239, 190), AccentHot = Color.FromArgb(250, 226, 142);
+
         void PaintButton(Graphics g, ToolButton b, Rectangle r, bool hot, bool hotChevron, bool open, Font small, Font inline)
+        {
+            PaintFace(g, b, r, hot, hotChevron, open, small, inline);
+            if (b.Badge != null) PaintBadge(g, b.Badge, r);
+        }
+
+        /// <summary>A small green pill with chalk text over the top right corner of a button (the countdown on the class button).</summary>
+        void PaintBadge(Graphics g, string text, Rectangle r)
+        {
+            using (var f = Fonts.Get("uiBold", (float)Math.Max(9, Math.Round(10.5 * k))))
+            {
+                var size = g.MeasureString(text, f, PointF.Empty, Typo);
+                float w = (float)Math.Ceiling(size.Width) + Px(10), h = Px(17);
+                var pill = new RectangleF(r.Right - w + Px(4), r.Top - Px(6), w, h);
+                Fill(g, pill, h / 2f, Theme.Green);
+                using (var chalk = new SolidBrush(Theme.Chalk))
+                    g.DrawString(text, f, chalk, pill.X + Px(5), (float)Math.Round(pill.Y + (h - size.Height) / 2f), Typo);
+            }
+        }
+
+        void PaintFace(Graphics g, ToolButton b, Rectangle r, bool hot, bool hotChevron, bool open, Font small, Font inline)
         {
             bool chip = b.Group == "board";
             var chevron = b.Split ? new Rectangle(r.Right - ChevronW(b), r.Y, ChevronW(b), r.Height) : Rectangle.Empty;
             var face = b.Split ? new Rectangle(r.X, r.Y, r.Width - chevron.Width, r.Height) : r;
 
             // background: mode tab = green pill; board chip = white wash per part; tool = soft green tint and a bar underneath
-            if (chip)
+            if (b.Accent)
+            {
+                Fill(g, r, Px(Ui.RadiusSmall), hot || hotChevron || open || b.On ? AccentHot : AccentSoft);
+                using (var shape = Rounded(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Px(Ui.RadiusSmall)))
+                using (var edge = new Pen(Theme.Yellow, Math.Max(1, Px(1.2)))) g.DrawPath(edge, shape);
+            }
+            else if (chip)
             {
                 if (hot) Fill(g, Rectangle.Inflate(face, 0, -Px(6)), Px(8), Color.FromArgb(34, 255, 255, 255));
                 if (b.Split && (hotChevron || open)) Fill(g, Rectangle.Inflate(chevron, -Px(2), -Px(6)), Px(8), Color.FromArgb(open ? 52 : 34, 255, 255, 255));
@@ -586,12 +622,12 @@ namespace PhanTrang
                 if (b.On) Fill(g, new RectangleF(face.X + Px(14), r.Bottom - Px(4), face.Width - Px(28), Px(3)), Px(1.5), Theme.Green);
             }
 
-            Color ink = chip || (b.Inline && b.On) ? Theme.Chalk : b.On ? Theme.Green : Theme.Text;
+            Color ink = b.Accent ? Theme.Ink : chip || (b.Inline && b.On) ? Theme.Chalk : b.On ? Theme.Green : Theme.Text;
             if (b.Off) ink = chip ? Color.FromArgb(110, Theme.Chalk) : Color.FromArgb(172, 165, 150);
 
             if (b.Split)
             {
-                if (hotChevron && !chip && !b.On) Fill(g, chevron, Px(8), Color.FromArgb(40, Theme.Green));
+                if (hotChevron && !chip && !b.On && !b.Accent) Fill(g, chevron, Px(8), Color.FromArgb(40, Theme.Green));
                 if ((!b.Inline || chip) && !b.OpensMenu)
                     using (var line = new Pen(chip ? Color.FromArgb(90, 255, 255, 255) : b.On ? Color.FromArgb(70, Theme.Green) : Theme.Line, 1))
                     {
@@ -621,9 +657,9 @@ namespace PhanTrang
                     return;
                 }
                 bool swatch = (b.Icon ?? "").StartsWith("swatch:");
-                int box = 2 * (int)Math.Round((b.IconOnly ? 12 : swatch ? 16 : 13) * k);   // even size: crisp strokes
+                int box = 2 * (int)Math.Round((b.IconOnly ? 12 : swatch ? 16 : b.Big ? 15 : 13) * k);   // even size: crisp strokes
                 bool label = Labels && b.Label != null && !b.IconOnly;
-                int top = label ? r.Y + Px(swatch ? 2 : 7) : r.Y + (r.Height - box) / 2;
+                int top = label ? r.Y + Px(swatch || b.Big ? 3 : 7) : r.Y + (r.Height - box) / 2;
                 ToolIcons.Draw(g, b.Icon ?? b.Id, new Rectangle(face.X + (face.Width - box) / 2, top, box, box), ink, chip);
                 if (label) g.DrawString(b.Label, small, text, new RectangleF(face.X - Px(2), r.Bottom - Px(22), face.Width + Px(4), Px(16)), centred);
             }
@@ -720,8 +756,41 @@ namespace PhanTrang
             return null;
         }
 
+        int lastGripTick;
+        Point lastGrip;
+        bool gripPending;
+
+        /// <summary>A click (no drag) on the grip: the second one in a double-click time collapses or expands the bar.</summary>
+        void GripClick(int x, int y)
+        {
+            if (!BarPlace.OnGrip(main.Tray, inset + gripW + Px(4), x, y)) { gripPending = false; return; }
+            int now = Environment.TickCount;
+            var here = new Point(x, y);
+            if (gripPending && BarPlace.DoubleClick(lastGripTick, lastGrip, now, here, System.Windows.Forms.SystemInformation.DoubleClickTime, System.Windows.Forms.SystemInformation.DoubleClickSize))
+            {
+                gripPending = false;
+                if (Pressed != null) Pressed(BarLayout.GripPress(main.Buttons));
+                Rebuild();
+                return;
+            }
+            gripPending = true;
+            lastGripTick = now;
+            lastGrip = here;
+        }
+
+        /// <summary>Where a button of the bar or of the open row is on the screen (empty if it is not showing).</summary>
+        public Rectangle ScreenBoxOf(string id)
+        {
+            if (buf == null) return Rectangle.Empty;
+            foreach (var row in new[] { choices, main })
+                for (int i = 0; i < row.Buttons.Count && i < row.Boxes.Count; i++)
+                    if (row.Buttons[i].Id == id) { var r = row.Boxes[i]; return new Rectangle(Left + r.X, Top + r.Y, r.Width, r.Height); }
+            return Rectangle.Empty;
+        }
+
         void Click(int x, int y)
         {
+            gripPending = false;
             var s = Find(x, y);
             if (s == null) return;
             var b = s.Button;
@@ -870,6 +939,19 @@ namespace PhanTrang
         {
             if (oldK <= 0) return edge;
             return mouse - (int)Math.Round((mouse - edge) * newK / oldK);
+        }
+
+        /// <summary>Whether (x, y) is on the grip: the left end of the bar's tray, 'width' pixels wide.</summary>
+        public static bool OnGrip(Rectangle tray, int width, int x, int y)
+        {
+            return tray.Contains(x, y) && x < tray.Left + width;
+        }
+
+        /// <summary>Two clicks make a double-click: the second within 'time' ms of the first and inside the 'size' box around it.</summary>
+        public static bool DoubleClick(int firstTick, Point first, int secondTick, Point second, int time, Size size)
+        {
+            int dt = unchecked(secondTick - firstTick);   // TickCount wraps after 49 days
+            return dt >= 0 && dt <= time && Math.Abs(second.X - first.X) <= size.Width / 2 && Math.Abs(second.Y - first.Y) <= size.Height / 2;
         }
 
         /// <summary>A shift in pixels as a fraction of the work area (what the settings keep).</summary>
