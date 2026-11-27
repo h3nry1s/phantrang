@@ -892,6 +892,182 @@ static class T
             Check(Toolbar.NaturalWidth(BarLayout.Bar(s), true) > w, "thanh gọn hẹp hơn thanh đầy đủ");
         });
 
+        // ---------------- zoom: the view (page → screen) ----------------
+
+        Run("phép nhìn: trang → màn hình → trang về đúng chỗ, mọi zoom và dịch", () =>
+        {
+            var v = new View(); v.SetSize(1920, 1080);
+            Check(v.IsIdentity, "mới tạo là 100%");
+            foreach (var z in new[] { 1f, 1.25f, 2f, 3.7f, 4f })
+            {
+                v.Reset(); v.ZoomAt(new PointF(700, 400), z); v.PanBy(-123.5f, 77.25f);
+                foreach (var p in new[] { new PointF(0, 0), new PointF(960, 540), new PointF(1919, 1079), new PointF(13.3f, 1000.7f) })
+                {
+                    var back = v.ToScreen(v.ToPage(p));
+                    Near(p.X, back.X, 1e-3, "x ở zoom " + z); Near(p.Y, back.Y, 1e-3, "y ở zoom " + z);
+                }
+                var r = new RectangleF(100, 200, 300, 50);
+                var s = v.ToScreen(r);
+                Near(r.Width * v.Zoom, s.Width, 1e-3, "khung rộng theo zoom");
+                var rb = v.ToPage(s);
+                Near(r.X, rb.X, 1e-3, "khung x"); Near(r.Height, rb.Height, 1e-3, "khung cao");
+            }
+        });
+        Run("phép nhìn: ZoomAt giữ điểm dưới con trỏ, kẹp 100–400%", () =>
+        {
+            var v = new View(); v.SetSize(1920, 1080);
+            var at = new PointF(1500, 300);
+            var page = v.ToPage(at);
+            v.ZoomAt(at, 2);
+            Near(2, v.Zoom, 1e-6, "zoom 2");
+            Near(at.X, v.ToScreen(page).X, 1e-3, "x đứng yên"); Near(at.Y, v.ToScreen(page).Y, 1e-3, "y đứng yên");
+            var at2 = new PointF(400, 900); var page2 = v.ToPage(at2);
+            v.ZoomAt(at2, 1.5f);
+            Near(at2.X, v.ToScreen(page2).X, 1e-3, "lần hai x"); Near(at2.Y, v.ToScreen(page2).Y, 1e-3, "lần hai y");
+            v.ZoomAt(at, 100);
+            Eq(View.MaxZoom, v.Zoom, "không quá 400%");
+            v.ZoomAt(at, 0.001f);
+            Eq(View.MinZoom, v.Zoom, "không dưới 100%");
+            Check(v.IsIdentity, "về 100% thì không còn dịch");
+            int ver = v.Version; v.ZoomAt(at, 0.5f); Eq(ver, v.Version, "đã ở 100%: không đổi gì");
+        });
+        Run("phép nhìn: kéo trang không để lộ chỗ trống", () =>
+        {
+            var v = new View(); v.SetSize(1600, 900);
+            v.PanBy(50, 50);
+            Check(v.IsIdentity, "100%: không kéo được");
+            v.ZoomAt(new PointF(800, 450), 3);
+            foreach (var d in new[] { new PointF(1e5f, 1e5f), new PointF(-1e5f, -1e5f), new PointF(-1e5f, 1e5f), new PointF(37, -12) })
+            {
+                v.PanBy(d.X, d.Y);
+                var tl = v.ToPage(new PointF(0, 0)); var br = v.ToPage(new PointF(1600, 900));
+                Check(tl.X >= -1e-3 && tl.Y >= -1e-3, "góc trên trái trong trang");
+                Check(br.X <= 1600 + 1e-3 && br.Y <= 900 + 1e-3, "góc dưới phải trong trang");
+            }
+            v.PanBy(1e5f, 1e5f);
+            Eq(0f, v.PanX, "sát mép trái"); Eq(0f, v.PanY, "sát mép trên");
+            v.PanBy(-1e5f, -1e5f);
+            Near(1600 - 1600 * 3, v.PanX, 1e-2, "sát mép phải"); Near(900 - 900 * 3, v.PanY, 1e-2, "sát mép dưới");
+            v.SetSize(1920, 1080);
+            Check(v.IsIdentity, "đổi cỡ màn hình: về 100%");
+        });
+
+        Func<Bitmap, int, int, Color> pixel = (b, x, y) => b.GetPixel(x, y);
+        Func<Stage, Bitmap> paint = sc =>
+        {
+            sc.Frame(5, 5, 0.016, Clock.Now);
+            var b = new Bitmap(sc.W, sc.H, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(b)) sc.Paint(g, new Rectangle(0, 0, sc.W, sc.H));
+            return b;
+        };
+        Func<Bitmap, Bitmap, bool> same = (a, b) =>
+        {
+            if (a.Width != b.Width || a.Height != b.Height) return false;
+            for (int y = 0; y < a.Height; y++) for (int x = 0; x < a.Width; x++) if (a.GetPixel(x, y) != b.GetPixel(x, y)) return false;
+            return true;
+        };
+        Func<string, Stage> zoomStage = board =>
+        {
+            var sc = new Stage(); sc.RefH = 360; sc.Resize(640, 360); sc.SetBoard(board); sc.Look.Hidden = true;
+            sc.BeginStroke(new PointF(100, 100), false);
+            for (int i = 1; i <= 30; i++) sc.ExtendStroke(new PointF(100 + i * 10, 100));
+            sc.EndAll();
+            sc.AddStamp("sao", new PointF(450, 250));
+            foreach (var m in sc.Current.Marks) { m.Start = -1000; m.Done = -1000; }
+            return sc;
+        };
+        Run("vẽ ở 100%: giống từng điểm ảnh cách vẽ cũ (giấy + nét, không phép biến đổi)", () =>
+        {
+            foreach (var board in new[] { "green", "oli", "grid" })
+            {
+                var sc = zoomStage(board);
+                using (var got = paint(sc))
+                using (var want = Paper.Make(board, 640, 360, 360))
+                {
+                    using (var g = Graphics.FromImage(want))
+                    {
+                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                        g.SetClip(new Rectangle(0, 0, 640, 360));
+                        foreach (var m in sc.Current.Marks) m.Draw(g, 1e9);
+                    }
+                    Check(same(want, got), "bảng " + board);
+                }
+                // zoomed in and back: the same picture again
+                using (var before = paint(sc))
+                {
+                    sc.View.ZoomAt(new PointF(300, 200), 2.5f); sc.View.PanBy(-40, 30);
+                    using (var zoomed = paint(sc)) Check(!same(before, zoomed), "zoom thì hình khác");
+                    sc.View.Reset();
+                    using (var after = paint(sc)) Check(same(before, after), "về 100%: như cũ, bảng " + board);
+                }
+            }
+        });
+        Run("zoom 2, dịch (−100, −50): nét nằm ở trang × 2 + dịch, giấy kẻ vẫn 1 điểm ảnh", () =>
+        {
+            var sc = zoomStage("grid");
+            sc.View.ZoomAt(PointF.Empty, 2); sc.View.PanBy(-100, -50);
+            Near(-100, sc.View.PanX, 1e-4, "dịch x"); Near(-50, sc.View.PanY, 1e-4, "dịch y");
+            var ink = sc.Ink;
+            var on = sc.ToScreen(new PointF(250, 100));
+            Near(400, on.X, 1e-3, "x màn hình"); Near(150, on.Y, 1e-3, "y màn hình");
+            using (var b = paint(sc))
+            {
+                var c = pixel(b, 400, 150);
+                Check(Math.Abs(c.R - ink.R) + Math.Abs(c.G - ink.G) + Math.Abs(c.B - ink.B) < 60, "điểm giữa nét có màu mực: " + c);
+                var old = pixel(b, 250, 100); Check(old.G > 150, "chỗ nét ở 100% giờ là giấy: " + old);
+                // nét dày gấp đôi trên màn hình: đo bề dày ở cột x=400
+                int thick = 0; for (int y = 120; y < 180; y++) { var q = pixel(b, 400, y); if (q.R > 120 && q.G < 130) thick++; }
+                Near(sc.InkWidth * 2, thick, 3, "bề dày nét × 2");
+                // ruled lines on a column between two vertical lines: every run is at most 2 px thick
+                int x0 = (int)sc.ToScreen(new PointF(67.5f, 0)).X;   // middle of a square (cells are 15 px): away from vertical lines
+                int run = 0, runs = 0, widest = 0;
+                for (int y = 0; y < 360; y++)
+                {
+                    bool line = pixel(b, x0, y) != Color.FromArgb(255, 252, 253, 255);
+                    if (line) { run++; widest = Math.Max(widest, run); } else { if (run > 0) runs++; run = 0; }
+                }
+                Check(widest <= 2, "nét kẻ dày " + widest + " px (cần ≤ 2)");
+                Check(runs >= 6, "có các dòng kẻ: " + runs);
+            }
+        });
+        Run("vùng vẽ lại: trang → màn hình qua phép nhìn; đổi phép nhìn = vẽ lại tất cả", () =>
+        {
+            var sc = zoomStage("white");
+            sc.Frame(5, 5, 0.016, Clock.Now);
+            sc.View.ZoomAt(PointF.Empty, 2); sc.View.PanBy(-100, -50);
+            Eq(new Rectangle(0, 0, 640, 360), sc.Frame(5, 5, 0.016, Clock.Now), "đổi zoom: cả màn hình");
+            Check(sc.Frame(5, 5, 0.016, Clock.Now).IsEmpty, "không đổi gì: không vẽ");
+            sc.AddStamp("tim", new PointF(120, 80));
+            var stamp = sc.Current.Marks.Last();
+            var want = sc.View.ToScreen(stamp.Bounds);
+            var got = sc.Frame(5, 5, 0.016, Clock.Now);
+            Check(got.Contains(Rectangle.Intersect(Rectangle.Round(want), new Rectangle(0, 0, 640, 360))), "vùng vẽ lại chứa dấu trên màn hình");
+            Check(got.Width < 640, "chỉ một phần màn hình");
+            Near(want.Width, stamp.Bounds.Width * 2, 1e-3, "dấu to gấp đôi trên màn hình");
+            // the screen sheet (ink over a slide) is never zoomed
+            sc.SetBoard("none");
+            Eq(new PointF(30, 40), sc.ToPage(new PointF(30, 40)), "lớp màn hình: trang = màn hình");
+        });
+        Run("zoom không đổi tệp xuất PNG và tệp lưu", () =>
+        {
+            var sc = zoomStage("oli");
+            string d1 = Path.Combine(Tmp, "zoom-a"), d2 = Path.Combine(Tmp, "zoom-b");
+            Directory.CreateDirectory(d1); Directory.CreateDirectory(d2);
+            Lesson.ExportImages(Path.Combine(d1, "bai.png"), sc.BoardPages, 640, 360, sc.Board);
+            Lesson.Save(Path.Combine(d1, "bai.phantrang"), sc.BoardPages, 640, 360, sc.Board);
+            sc.View.ZoomAt(new PointF(320, 180), 3); sc.View.PanBy(-70, 45);
+            using (paint(sc)) { }
+            Lesson.ExportImages(Path.Combine(d2, "bai.png"), sc.BoardPages, 640, 360, sc.Board);
+            Lesson.Save(Path.Combine(d2, "bai.phantrang"), sc.BoardPages, 640, 360, sc.Board);
+            Check(File.ReadAllBytes(Path.Combine(d1, "bai-1.png")).SequenceEqual(File.ReadAllBytes(Path.Combine(d2, "bai-1.png"))), "ảnh xuất giống từng byte");
+            Check(File.ReadAllBytes(Path.Combine(d1, "bai.phantrang")).SequenceEqual(File.ReadAllBytes(Path.Combine(d2, "bai.phantrang"))), "tệp lưu giống từng byte");
+            var back = Lesson.Load(Path.Combine(d2, "bai.phantrang"), 640, 360);
+            var pen = (PenMark)back[0].Marks[0];
+            Near(100, pen.Pts[0].X, 0.5, "mở lại: nét ở toạ độ trang"); Near(100, pen.Pts[0].Y, 0.5, "y");
+        });
+
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);

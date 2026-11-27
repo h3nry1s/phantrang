@@ -354,15 +354,26 @@ namespace PhanTrang
             chosen = null;
         }
 
-        public void Paint(Graphics g, double now)
+        /// <summary>The picture being placed, drawn like a mark (in page coordinates, through the stage's view).</summary>
+        public void PaintPlacing(Graphics g, double now)
         {
             if (placing != null) placing.Draw(g, now);
+        }
+
+        /// <summary>
+        /// The frame and handles of the chosen picture, drawn in screen coordinates: the frame follows the picture as
+        /// it is shown, the handles keep their size at any zoom.
+        /// </summary>
+        public void PaintHandles(Graphics g)
+        {
             var c = Chosen;
             if (c == null) return;
+            var center = stage.ToScreen(c.Center);
+            float z = stage.PageZoom;
             var saved = g.Save();
-            g.TranslateTransform(c.Center.X, c.Center.Y);
+            g.TranslateTransform(center.X, center.Y);
             g.RotateTransform(c.Angle);
-            float hw = c.Size.Width / 2, hh = c.Size.Height / 2, r = Knob, line = (float)Math.Max(2, stage.RefH * 0.0022);
+            float hw = c.Size.Width / 2 * z, hh = c.Size.Height / 2 * z, r = Knob, line = (float)Math.Max(2, stage.RefH * 0.0022);
             var frame = new RectangleF(-hw, -hh, 2 * hw, 2 * hh);
             using (var under = new Pen(Color.FromArgb(160, 0, 0, 0), line + 2))
             using (var dash = new Pen(Theme.Yellow, line) { DashStyle = DashStyle.Dash })
@@ -432,7 +443,21 @@ namespace PhanTrang
         /// <summary>Faint ruled lines across the sheet while typing (the teacher can switch them off).</summary>
         public bool TypeLines = true;
 
+        /// <summary>How the board page is looked at (zoom and pan). The screen sheet is always shown at 100 %.</summary>
+        public readonly View View = new View();
+        int seenView = -1;
+
         public Stage() { Pictures = new PictureEditor(this); }
+
+        // ---- page & screen coordinates ----
+
+        /// <summary>The current sheet is shown through <see cref="View"/> (a board page); otherwise page = screen.</summary>
+        bool Viewed { get { return Book.OnBoard && !View.IsIdentity; } }
+        /// <summary>How many screen pixels one page unit takes right now.</summary>
+        public float PageZoom { get { return Viewed ? View.Zoom : 1; } }
+        public PointF ToPage(PointF screen) { return Viewed ? View.ToPage(screen) : screen; }
+        public PointF ToScreen(PointF page) { return Viewed ? View.ToScreen(page) : page; }
+        public RectangleF ToScreen(RectangleF page) { return Viewed ? View.ToScreen(page) : page; }
 
         // ---- size & state ----
 
@@ -446,6 +471,7 @@ namespace PhanTrang
             if (w == W && h == H) return;
             if (keepPages && W > 1 && H > 1) { Settle(); Book.Refit(W, H, w, h); }
             W = w; H = h;
+            View.SetSize(w, h);
             ClearScreen();
             Reset();
         }
@@ -455,7 +481,8 @@ namespace PhanTrang
 
         public void Invalidate() { repaintAll = true; lastLook = ""; }
 
-        internal void Touch(RectangleF r) { dirty.Add(r); }
+        /// <summary>Marks a part of the current sheet (page coordinates) to be painted again.</summary>
+        internal void Touch(RectangleF r) { dirty.Add(ToScreen(r)); }
 
         public Sheet Current { get { return Book.Current; } }
         public string Board { get { return Book.Board; } }
@@ -500,11 +527,14 @@ namespace PhanTrang
         Bitmap PaperBitmap()
         {
             if (!Book.OnBoard) return null;
-            string key = Board + "|" + W + "|" + H + "|" + RefH;
+            // zoomed in, only the part on screen is drawn (W x H), again whenever the view changes
+            float z = PageZoom;
+            var pan = Viewed ? new PointF(View.PanX, View.PanY) : PointF.Empty;
+            string key = Board + "|" + W + "|" + H + "|" + RefH + "|" + z.ToString("R") + "|" + pan.X.ToString("R") + "|" + pan.Y.ToString("R");
             if (paper == null || paperKey != key)
             {
                 if (paper != null) paper.Dispose();
-                paper = Paper.Make(Board, W, H, RefH);
+                paper = Paper.Make(Board, W, H, RefH, z, pan);
                 paperKey = key;
             }
             return paper;
@@ -673,7 +703,7 @@ namespace PhanTrang
             return RectangleF.FromLTRB(Math.Max(2, t.Pos.X - pad), Math.Max(2, t.Pos.Y - t.Px * 0.12f), Math.Max(t.Pos.X + pad, right), Math.Min(H - 2, t.Pos.Y + t.LineHeight + t.Px * 0.05f));
         }
 
-        void PaintGuides(Graphics g, Rectangle area)
+        void PaintGuides(Graphics g, RectangleF area)
         {
             if (typing == null) return;
             float width = Math.Max(1f, H / 900f);
@@ -749,8 +779,9 @@ namespace PhanTrang
             if (W <= 1 || H <= 1) return Rectangle.Empty;
             pointer = new PointF((float)x, (float)y);
             Look.Advance(dt);
+            if (View.Version != seenView) { seenView = View.Version; Invalidate(); }
             Age(now);
-            Pictures.Follow(pointer);
+            Pictures.Follow(ToPage(pointer));
 
             string state = Look.State(x, y, now);
             if (state != lastLook || repaintAll)
@@ -787,10 +818,23 @@ namespace PhanTrang
             g.InterpolationMode = InterpolationMode.Bilinear;
 
             double now = Clock.Now;
-            PaintGuides(g, area);
-            foreach (var m in Current.Marks) if (m.Bounds.IntersectsWith(area)) m.Draw(g, now);
+            // the sheet itself through the view (page coordinates); at 100 % nothing is transformed
+            bool viewed = Viewed;
+            var saved = g.Save();
+            RectangleF seen = area;
+            if (viewed)
+            {
+                seen = View.ToPage(area);
+                g.TranslateTransform(View.PanX, View.PanY);
+                g.ScaleTransform(View.Zoom, View.Zoom);
+            }
+            PaintGuides(g, seen);
+            foreach (var m in Current.Marks) if (m.Bounds.IntersectsWith(seen)) m.Draw(g, now);
             if (typing != null) typing.Draw(g, now);
-            Pictures.Paint(g, now);
+            Pictures.PaintPlacing(g, now);
+            g.Restore(saved);
+            // then what belongs to the screen, the same size at any zoom
+            Pictures.PaintHandles(g);
             Look.Paint(g, pointer.X, pointer.Y, now);
             g.ResetClip();
         }
