@@ -253,7 +253,7 @@ namespace PhanTrang
 
         /// <summary>
         /// Toolbar layout: compact (the rarer tools under «Thêm») | full (every tool on the bar). Compact for everyone,
-        /// also after an update from a version without this setting; the teacher picks full in Cài đặt › Chung.
+        /// also after an update from a version without this setting; the teacher picks full in Cài đặt › Cơ bản.
         /// </summary>
         public static string ToolbarLayout { get { return OneOf("toolbarLayout", "compact", new[] { "compact", "full" }); } set { Put("toolbarLayout", value); } }
 

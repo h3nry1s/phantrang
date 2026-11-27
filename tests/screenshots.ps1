@@ -3,7 +3,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tests\screenshots.ps1            chụp hết vào dist\giao-dien
 #   powershell -ExecutionPolicy Bypass -File tests\screenshots.ps1 -List      chỉ liệt kê ảnh và cờ, không mở app
-#   -Only demo,settings-general   chỉ chụp vài ảnh · -Exe <đường dẫn> · -OutDir <thư mục>
+#   -Only demo,settings-basic     chỉ chụp vài ảnh · -Exe <đường dẫn> · -OutDir <thư mục>
 #
 # Mỗi ảnh chạy app trong một hồ sơ tạm riêng (USERPROFILE + APPDATA tạm: .NET lấy thư mục AppData từ hồ sơ,
 # không từ biến APPDATA), caidat.ini có usageStats=0 nên không gửi gì lên /api/u, welcomeShown=1 (trừ ảnh welcome).
@@ -33,14 +33,12 @@ $shots = @(
     @{ Name = 'demo-type';               Args = @('--demo-type');                        Wait = 4 },
     @{ Name = 'demo-image';              Args = @('--demo-image');                       Wait = 4 },
     @{ Name = 'hinh';                    Args = @('--on', '--tool=shape', '--popup=tool:shape'); Wait = 3 },
-    @{ Name = 'settings-general';        Args = @('--settings', '--page=general');      Wait = 3 },
-    @{ Name = 'settings-pointer';        Args = @('--settings', '--page=pointer');      Wait = 3 },
-    @{ Name = 'settings-board';          Args = @('--settings', '--page=board');        Wait = 3 },
-    @{ Name = 'settings-lesson';         Args = @('--settings', '--page=lesson');       Wait = 3 },
-    @{ Name = 'settings-grade';          Args = @('--settings', '--page=grade');        Wait = 3 },
-    @{ Name = 'settings-keys';           Args = @('--settings', '--page=keys');         Wait = 3 },
+    @{ Name = 'settings-basic';          Args = @('--settings', '--page=basic');        Wait = 3 },
+    @{ Name = 'settings-advanced';       Args = @('--settings', '--page=advanced');     Wait = 3 },
     @{ Name = 'settings-about';          Args = @('--settings', '--page=about');        Wait = 3 },
+    @{ Name = 'settings-old-pointer';    Args = @('--settings', '--page=pointer');      Wait = 3 },   # id cũ → Cơ bản
     @{ Name = 'guide';                   Args = @('--guide');                            Wait = 3 },
+    @{ Name = 'guide-bangden';           Args = @('--guide=bangden');                    Wait = 3 },
     @{ Name = 'welcome';                 Args = @('--welcome');                          Wait = 3; Welcome = $true }
 )
 if ($Only) { $Only = @($Only | ForEach-Object { $_ -split ',' }); $shots = @($shots | Where-Object { $Only -contains $_.Name }) }   # -File gives "a,b" as one string

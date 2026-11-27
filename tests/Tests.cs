@@ -2413,6 +2413,55 @@ static class T
             Check(!sc.IsSettling || sc.Look.Moving(Clock.Now), "không còn gì đang mờ dần");
             Check(typeof(Stage).GetField("FadeAfter") == null, "Stage không còn FadeAfter");
         });
+        Console.WriteLine("\nCài đặt gọn: 3 trang (YC-021)");
+        Run("3 trang Cơ bản · Nâng cao · Giới thiệu; hàng đúng thứ tự; Đặt lại ở cuối Nâng cao", () =>
+        {
+            Eq("basic advanced about", string.Join(" ", SettingsPages.Pages.Select(p => p[0])), "trang");
+            Eq("Cơ bản|Nâng cao|Giới thiệu", string.Join("|", SettingsPages.Pages.Select(p => p[1])), "tên trang");
+            Eq("launch layout barSize pointer sound interactKey toggleKey stats", string.Join(" ", SettingsPages.BasicRows.Select(r => r[0])), "Cơ bản");
+            Eq("toolbarAlways labels dim places quickButton shadow typeLines vanish stamps interactKeeps boardKey clearKey reset",
+                string.Join(" ", SettingsPages.AdvancedRows.Select(r => r[0])), "Nâng cao");
+            Eq("reset", SettingsPages.AdvancedRows.Last()[0], "Đặt lại cuối Nâng cao");
+            Eq(0, SettingsPages.RowsOf(SettingsPages.About).Length, "Giới thiệu không có hàng cài đặt");
+            Eq(Sounds.SettingTitle, SettingsPages.Title("sound"), "hàng tiếng theo YC-020");
+            var titles = SettingsPages.BasicRows.Concat(SettingsPages.AdvancedRows).Select(r => r[1]).ToList();
+            foreach (var gone in new[] { "Màu mực", "Bảng mặc định", "Độ dày nét", "Kiểu chữ", "Cỡ chữ", "Nét trên slide", "Bài giảng", "Hoàn tác" })
+                Check(!titles.Any(t => t.StartsWith(gone)), "đã bỏ hàng " + gone);
+            Check(SettingsPages.BasicRows.Length <= 8, "Cơ bản ≤ 8 hàng");
+        });
+        Run("id trang cũ (--page=pointer…) vẫn mở đúng trang mới", () =>
+        {
+            foreach (var pair in new[] { "general basic", "pointer basic", "keys basic", "lesson basic", "board advanced", "grade advanced", "about about",
+                "basic basic", "advanced advanced", "lạ basic" })
+            {
+                var w = pair.Split(' ');
+                Eq(w[1], SettingsPages.Resolve(w[0]), "--page=" + w[0]);
+            }
+            Eq("basic", SettingsPages.Resolve(null), "không có id");
+        });
+        Run("không mất khoá ini nào: mọi cài đặt có chỗ sửa, tệp cũ đọc lại đủ giá trị", () =>
+        {
+            var editable = new HashSet<string>(SettingsPages.BasicRows.Concat(SettingsPages.AdvancedRows).SelectMany(r => r[2].Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)));
+            foreach (var key in SettingsPages.ElsewhereKeys) Check(editable.Add(key), key + " không trùng hàng Cài đặt");
+            foreach (var key in new[] { "pointer", "pointerSize", "shadow", "penWidth", "ink", "board", "textFont", "textSize", "vanish", "quickButton", "sound",
+                "toolbarAlways", "toolbarLabels", "interactKey", "interactKeeps", "toolbarLayout", "toolbarSize", "toolbarDim", "toolbarX", "toolbarY", "toolbarScreen",
+                "typeX", "typeY", "typeSize", "typeLines", "stamps", "usageStats", "key.toggle", "key.board", "key.clear" })
+                Check(editable.Contains(key), "khoá " + key + " sửa được ở Cài đặt, thanh hoặc khung gõ");
+            string folder = Path.Combine(Tmp, "caidat-cu-7trang");
+            Directory.CreateDirectory(folder);
+            File.WriteAllLines(Path.Combine(folder, "caidat.ini"), new[] { "ink=blue", "board=black", "penWidth=thick", "textFont=brush", "textSize=l", "pointer=laser",
+                "stamps=diem10,sao", "vanish=3", "toolbarDim=0.55", "sound=0", "key.board=" + Settings.BoardKey.Stored }, Encoding.UTF8);
+            Settings.Dir = folder;
+            try
+            {
+                Settings.Load();
+                Eq("blue", Settings.InkChoice, "mực"); Eq("black", Settings.BoardKind, "bảng"); Eq("thick", Settings.PenWidth, "nét");
+                Eq("brush", Settings.TextFont, "phông"); Eq("l", Settings.TextSize, "cỡ chữ"); Eq("laser", Settings.Pointer, "con trỏ");
+                Eq("diem10,sao", string.Join(",", Settings.Stamps), "dấu"); Near(3, Settings.VanishSeconds, 1e-9, "vẽ tạm");
+                Near(0.55, Settings.ToolbarDim, 1e-9, "mờ thanh"); Check(!Settings.Sound, "tiếng");
+            }
+            finally { Settings.Dir = null; Settings.Load(); }
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);

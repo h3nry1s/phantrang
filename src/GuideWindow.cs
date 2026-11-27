@@ -154,7 +154,7 @@ namespace PhanTrang
                     row("type", "Thanh công cụ ở đáy màn hình", "Thanh Gọn có sẵn các nút: Chuột, Chỉ, Viết, Gõ chữ, Vẽ tay, Khăn lau, Màu, Hoàn tác, Bảng, Lớp học (nút vàng), Thêm, Tắt. Nút có ⌄ mở thêm lựa chọn.");
                     row("more", "Nút Thêm", "Chứa các nút ít dùng: Chấm bài, Hình, Ảnh (khi đang mở bảng), Làm lại, Xoá bảng, Cập nhật (lấy bản mới từ Microsoft Store). Bấm Thêm, một hàng nút mở ra phía trên.");
                     row("collapse", "Dời và thu gọn thanh", "Giữ 6 chấm ở đầu thanh để kéo đi chỗ khác. Bấm đúp vào 6 chấm (hoặc khay hệ thống › Thu gọn thanh công cụ) khi cần nhìn trọn slide; bấm Mở rộng hoặc bấm đúp lần nữa để hiện lại.");
-                    row("gear", "Thanh Gọn hay Đầy đủ", "Vào Cài đặt › Chung › Thanh công cụ. Chọn Đầy đủ thì mọi nút nằm ngay trên thanh, không có nút Thêm.");
+                    row("gear", "Thanh Gọn hay Đầy đủ", "Vào Cài đặt › Cơ bản › Thanh công cụ. Chọn Đầy đủ thì mọi nút nằm ngay trên thanh, không có nút Thêm.");
                     row("board", "Hai màn hình", "Kéo thanh công cụ sang màn hình kia: bảng vẽ đi theo thanh. Màn hình không có thanh dùng chuột bình thường.");
                     tip("Chưa nhớ nút nào làm gì? Rê chuột lên nút, tên nút hiện mờ trong chốc lát.");
                     B.Add(new GuideView.Block { Kind = "link", Text = "Chọn thanh Gọn hoặc Đầy đủ trong Cài đặt", Desc = "settings" });
@@ -187,6 +187,7 @@ namespace PhanTrang
                     row("board", "Mở bảng", "Bấm nút Bảng hoặc nhấn " + board + ". Bấm ⌄ bên cạnh để đổi loại: xanh, đen, trắng, ô li, ô vuông, kẻ dòng.");
                     row("next", "Nhiều trang", "Bấm › để sang trang sau, + để thêm trang mới. Mỗi trang nhớ loại bảng riêng.");
                     row("undo", "Lỡ tay", "Ctrl+Z hoặc nút Hoàn tác bỏ thao tác vừa làm, kể cả Xoá bảng. Ctrl+Y hoặc Thêm › Làm lại để làm lại.");
+                    row("color:" + Catalog.Inks[0][2], "Màu mực, độ dày nét, kiểu chữ", "Chỉnh ngay khi dạy: nút Màu (màu mực và độ dày nét), ⌄ cạnh Bảng (loại bảng), khung gõ chữ (kiểu chữ, cỡ chữ). Phấn Trắng nhớ lựa chọn lần trước.");
                     tip("Trên bảng xanh và bảng đen, mực tối tự đổi thành phấn trắng để cuối lớp vẫn đọc rõ.");
                     break;
                 case "lesson":
@@ -200,6 +201,7 @@ namespace PhanTrang
                     });
                     row("pdf", "Xuất PDF", "Cả bài vào một tệp PDF để in hoặc gửi.");
                     row("image", "Xuất ảnh", "Mỗi trang thành một ảnh PNG, tiện gửi cho học sinh ôn bài.");
+                    row("addimage", "Thêm ảnh vào trang", "Bài giảng → Thêm ảnh, chọn tệp rồi bấm vào chỗ muốn đặt (Esc để thôi).");
                     tip("Các trang được xuất dưới dạng ảnh. Khi tắt Phấn Trắng, các trang được tự lưu: mở lại ở khay hệ thống → Bài giảng → Bài đang soạn dở.");
                     break;
                 case "class":
@@ -227,7 +229,8 @@ namespace PhanTrang
                     {
                         new[] { toggle, "Bật / tắt Phấn Trắng" }, new[] { board, "Mở / đóng bảng" }, new[] { clear, "Xoá hết nét" },
                         new[] { "Ctrl+Z", "Hoàn tác" }, new[] { "Ctrl+Y", "Làm lại" }, new[] { "Giữ " + alt, "Bấm thật vào slide" },
-                        new[] { "Esc", "Tắt Phấn Trắng" }, new[] { "Enter", "Xuống dòng khi gõ chữ" },
+                        new[] { "Ctrl+lăn chuột", "Phóng to, thu nhỏ (bảng hoặc màn hình)" }, new[] { "Esc", "Lùi một bước: thoát phóng màn hình, rồi tắt Phấn Trắng" },
+                        new[] { "Enter", "Xuống dòng khi gõ chữ" },
                     });
                     B.Add(new GuideView.Block { Kind = "link", Text = "Đổi phím tắt trong Cài đặt", Desc = "settings" });
                     break;
