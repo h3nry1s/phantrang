@@ -4,30 +4,41 @@ using System.Media;
 
 namespace PhanTrang
 {
-    /// <summary>Tap sounds made in code: a short wooden "cộc" (a ruler tapping the board) and a soft
-    /// rubber-stamp "tách". No sound files are shipped.</summary>
+    /// <summary>Sounds made in code, only for things that happen (a plain tap or click makes no sound):
+    /// a rubber-stamp "tách", a bell when a countdown ends, a "ting" when a name is picked, and a short
+    /// wooden knock when a team gets a point. No sound files are shipped.</summary>
     public class Sounds
     {
-        readonly SoundPlayer tap, stamp, bell, ting;
+        /// <summary>The words of the one sound switch in Settings (ini key "sound").</summary>
+        public const string SettingTitle = "Tiếng khi đóng dấu, hết giờ, gọi tên",
+            SettingNote = "Tiếng “tách” khi chấm bài, chuông khi hết giờ, “ting” khi gọi tên, tiếng khi cộng điểm thi đua.";
+
+        /// <summary>Raised with the sound's name ("stamp", "bell", "ting", "point") each time one plays (for the tests).</summary>
+        public static event Action<string> Played;
+
+        readonly SoundPlayer point, stamp, bell, ting;
 
         public Sounds()
         {
-            tap = Make(Knock);
+            point = Make(Knock);
             stamp = Make(Stamp);
             bell = Make(Bell, 1.6);
             ting = Make(Ting, 0.7);
         }
 
-        public void Tap() { Play(tap); }
-        public void StampSound() { Play(stamp); }
+        /// <summary>A short knock when a team gets a point in «Thi đua».</summary>
+        public void Point() { Play(point, "point"); }
+        public void StampSound() { Play(stamp, "stamp"); }
         /// <summary>"Ding-dong" when a countdown reaches zero.</summary>
-        public void Bell() { Play(bell); }
+        public void Bell() { Play(bell, "bell"); }
         /// <summary>A bright "ting" when a name is picked.</summary>
-        public void Ting() { Play(ting); }
+        public void Ting() { Play(ting, "ting"); }
 
-        static void Play(SoundPlayer p)
+        static void Play(SoundPlayer p, string name)
         {
-            if (p == null || !Settings.Sound) return;
+            if (!Settings.Sound) return;
+            if (Played != null) Played(name);
+            if (p == null) return;
             try { p.Play(); } catch { }
         }
 

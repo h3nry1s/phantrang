@@ -559,7 +559,7 @@ namespace PhanTrang
             }
 
             string tool = Settings.Tool;
-            if (button == 1 || tool == "pointer") { Stage.Look.Tap(screen); Sounds.Tap(); }
+            if (button == 1 || tool == "pointer") Stage.Look.Tap(screen);   // only the ring: a plain tap makes no sound
             if (button == 1) { rightHeld = true; holdGuard.Pressed(1, Now); Frame(); return; }
 
             leftHeld = true;

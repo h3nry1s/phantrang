@@ -2239,6 +2239,34 @@ static class T
             Check(!BarPlace.Same(leftMon, mon(-2560, -360, 0, 1080, 1)), "cùng khung khác DPI là khác");
             Check(BarPlace.Same(leftMon, mon(-2560, -360, 0, 1080, 1.5)), "giống hệt");
         });
+        Console.WriteLine("\nÂm thanh (YC-020)");
+        Run("chỉ còn tiếng có nghĩa: tách, chuông, ting, cộng điểm; không còn tiếng chạm", () =>
+        {
+            string folder = Path.Combine(Tmp, "caidat-tieng");
+            Directory.CreateDirectory(folder);
+            Settings.Dir = folder;
+            var heard = new List<string>();
+            Action<string> listen = n => heard.Add(n);
+            Sounds.Played += listen;
+            try
+            {
+                Settings.Load();
+                Check(Settings.Sound, "mặc định bật");
+                var s = new Sounds();
+                s.StampSound(); s.Bell(); s.Ting(); s.Point();
+                Eq("stamp bell ting point", string.Join(" ", heard), "các tiếng");
+                Check(typeof(Sounds).GetMethod("Tap") == null, "không còn hàm tiếng chạm");
+                heard.Clear();
+                Settings.Sound = false;
+                s.StampSound(); s.Bell(); s.Ting(); s.Point();
+                Eq(0, heard.Count, "tắt công tắc: im hết");
+                Settings.Load();
+                Check(!Settings.Sound, "khoá ini sound vẫn lưu được");
+                Check(!Sounds.SettingTitle.Contains("cộc") && !Sounds.SettingNote.Contains("cộc"), "chữ hàng cài đặt không còn “cộc”");
+                Eq("Tiếng khi đóng dấu, hết giờ, gọi tên", Sounds.SettingTitle, "nhãn");
+            }
+            finally { Sounds.Played -= listen; Settings.Dir = null; Settings.Load(); }
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);

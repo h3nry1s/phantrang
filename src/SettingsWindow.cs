@@ -259,7 +259,7 @@ namespace PhanTrang
             resetPlace.Click += (s, e) => Settings.ResetPlaces();
             p.Row("Vị trí thanh công cụ và khung gõ chữ", "Kéo thanh bằng 6 chấm ở đầu thanh; kéo khung gõ chữ ở chỗ trống, đổi cỡ ở góc dưới bên phải.", resetPlace);
             p.Row("Nút bật nhanh ở góc màn hình", "Khi Phấn Trắng đang tắt, một nút tròn nằm ở góc dưới bên phải. Bấm để bật, kéo để dời chỗ.", Switch(Settings.QuickButton, v => Settings.QuickButton = v));
-            p.Row("Tiếng “cộc” khi chạm và đóng dấu", "Âm nhỏ như gõ thước lên bảng.", Switch(Settings.Sound, v => { Settings.Sound = v; if (v) app.Sounds.Tap(); }));
+            p.Row(Sounds.SettingTitle, Sounds.SettingNote, Switch(Settings.Sound, v => { Settings.Sound = v; if (v) app.Sounds.StampSound(); }));
             p.Heading("Quyền riêng tư");
             p.Row("Gửi số liệu sử dụng ẩn danh", "Chỉ đếm số máy dùng Phấn Trắng và số lần dùng mỗi công cụ, để biết nên cải thiện gì. Không gửi tên, danh sách lớp, nội dung bài hay tên tệp. Không có mạng thì không gửi gì.", Switch(Settings.UsageStats, v => Settings.UsageStats = v));
             var policy = Button("Xem chính sách quyền riêng tư", false);

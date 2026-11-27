@@ -622,7 +622,7 @@ namespace PhanTrang
             int arg = colon < 0 ? -1 : int.Parse(id.Substring(colon + 1));
             switch (kind)
             {
-                case "plus": contest.Add(arg, 1); Mark(arg); sounds.Tap(); break;
+                case "plus": contest.Add(arg, 1); Mark(arg); sounds.Point(); break;
                 case "minus": contest.Add(arg, -1); Mark(arg); break;
                 case "undo": Mark(contest.Undo()); break;
                 case "zero": contest.ResetScores(); highlight = -1; break;

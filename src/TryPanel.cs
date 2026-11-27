@@ -144,7 +144,6 @@ namespace PhanTrang
             mouse = e.Location;
             stage.Look.Press();
             stage.Look.Tap(mouse);
-            app.Sounds.Tap();
             if (e.Button == MouseButtons.Left) { drawing = true; pressedAt = mouse; }
             Wake();
             Step();
