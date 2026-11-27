@@ -24,3 +24,22 @@ jobs:
       - name: Build and test
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1
+
+      # photographs of the interface from the start-up switches (--demo, --settings, --guide, --menu-shot...),
+      # for checking the UI without running the app; never turns the build red, nothing is sent to /api/u
+      - name: Screenshots (dist\giao-dien)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File tests\screenshots.ps1
+
+      - name: Upload screenshots
+        if: success() || failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: giao-dien
+          path: dist/giao-dien/
+          retention-days: 14
+          if-no-files-found: warn
