@@ -168,6 +168,7 @@ namespace PhanTrang
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Entry("Cài đặt…", ShowSettings, "gear"));
             menu.Items.Add(Entry("Hướng dẫn sử dụng", ShowGuide, "info"));
+            menu.Items.Add(Entry(BangDen.TrayText, () => { if (!BangDen.Open("bangden", "khay")) Say(BangDen.FailedText, true); }));
             menu.Items.Add(new ToolStripSeparator());
             var quit = Entry("Thoát Phấn Trắng", Quit);
             quit.ForeColor = Theme.Red;

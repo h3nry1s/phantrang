@@ -37,10 +37,18 @@ namespace PhanTrang
             id = enabled ? Settings.EnsureDeviceId() : null;
         }
 
+        /// <summary>Raised with each well-formed key passed to <see cref="Count"/>, counted or not (for the tests).</summary>
+        public static event Action<string> Asked;
+
+        /// <summary>A fixed lower-case name such as "tool.draw": what <see cref="Count"/> and <see cref="Payload"/> accept.</summary>
+        public static bool ValidKey(string key) { return key != null && KeyRule.IsMatch(key); }
+
         /// <summary>Counts one use of a feature (a fixed name such as "tool.draw" or "export.pdf"; never user text).</summary>
         public static void Count(string key)
         {
-            if (!enabled || key == null || !KeyRule.IsMatch(key)) return;
+            if (!ValidKey(key)) return;
+            if (Asked != null) Asked(key);
+            if (!enabled) return;
             lock (gate)
             {
                 int n;

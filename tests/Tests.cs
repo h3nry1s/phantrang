@@ -2267,6 +2267,45 @@ static class T
             }
             finally { Sounds.Played -= listen; Settings.Dir = null; Settings.Load(); }
         });
+        Console.WriteLine("\nLiên kết Bảng Đen (YC-015)");
+        Run("địa chỉ: đúng trang, utm_source=app, utm_medium theo chỗ bấm, không mã máy", () =>
+        {
+            Eq("https://phantrang.org/tao-slide/?utm_source=app&utm_medium=chao", BangDen.Address("bangden", "chao"), "chào");
+            Eq("https://phantrang.org/tao-slide/huong-dan/?utm_source=app&utm_medium=gioi-thieu", BangDen.Address("huongdan", "gioi-thieu"), "giới thiệu");
+            Eq("https://phantrang.org/tao-slide/cap-len-lop/?utm_source=app&utm_medium=khay", BangDen.Address("caplenlop", "khay"), "khay");
+            Eq("https://phantrang.org/tao-slide/?utm_source=app&utm_medium=khay", BangDen.Address("x\"; rm", "C:\\Users\\cô"), "lạ → trang chủ, khay");
+            foreach (var p in BangDen.Pages)
+                foreach (var place in BangDen.Places)
+                {
+                    string url = BangDen.Address(p[0], place);
+                    Check(System.Text.RegularExpressions.Regex.IsMatch(url, "^[a-z0-9._/:?=&-]+$"), "chỉ ký tự an toàn: " + url);
+                    Check(!url.Contains(Settings.DeviceId.Length > 0 ? Settings.DeviceId : "\u0001") && !url.Contains("v="), "không mã máy, không phiên bản");
+                }
+            Eq("Bảng Đen dùng hằng ngày", BangDen.CardTitle, "tiêu đề thẻ");
+            Eq("Mở Bảng Đen: bài giảng, giáo án, đề", BangDen.TrayText, "dòng khay");
+            Eq("Mở Bảng Đen|Cách dùng hằng ngày|Cặp lên lớp", string.Join("|", BangDen.Pages.Select(p => p[1])), "ba liên kết");
+        });
+        Run("bấm liên kết: đếm link.* một lần, mở đúng địa chỉ; lỗi trình duyệt không ném", () =>
+        {
+            var asked = new List<string>(); var opened = new List<string>();
+            Action<string> listen = key => asked.Add(key);
+            var launch = BangDen.Launch;
+            Usage.Asked += listen;
+            try
+            {
+                BangDen.Launch = url => opened.Add(url);
+                Check(BangDen.Open("bangden", "khay"), "mở được");
+                Check(BangDen.Open("caplenlop", "chao"), "mở được 2");
+                Eq("link.bangden link.caplenlop", string.Join(" ", asked), "khoá đếm");
+                Eq(BangDen.Address("caplenlop", "chao"), opened[1], "địa chỉ");
+                BangDen.Launch = url => { throw new System.ComponentModel.Win32Exception(2); };
+                Check(!BangDen.Open("huongdan", "gioi-thieu"), "không có trình duyệt: báo false");
+                Eq("link.huongdan", asked.Last(), "vẫn đếm");
+                string json = Usage.Payload("id", "1", "store", "10", BangDen.Pages.ToDictionary(p => BangDen.CountKey(p[0]), p => 1));
+                foreach (var p in BangDen.Pages) Check(json.Contains("\"link." + p[0] + "\":1"), p[0] + " qua bộ lọc khoá");
+            }
+            finally { Usage.Asked -= listen; BangDen.Launch = launch; }
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);

@@ -26,6 +26,7 @@ namespace PhanTrang
             new[] { "board", "Bảng & trang", "board" },
             new[] { "lesson", "Bài giảng & xuất tệp", "newlesson" },
             new[] { "class", "Lớp học", "class" },
+            new[] { "bangden", "Bảng Đen", "newlesson" },
             new[] { "keys", "Phím tắt", "keyboard" },
         };
 
@@ -79,7 +80,12 @@ namespace PhanTrang
             body.AutoScroll = true;
             body.BackColor = Theme.Cream;
             view = new GuideView(k) { Location = new Point(S(40), S(28)) };
-            view.Action += a => { if (a == "settings" && OpenSettings != null) OpenSettings(); };
+            view.Action += a =>
+            {
+                if (a == "settings" && OpenSettings != null) OpenSettings();
+                else if (a.StartsWith("web:") && !BangDen.Open(a.Substring(4), "huong-dan"))
+                    MessageBox.Show(this, BangDen.FailedText, "Phấn Trắng", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
             body.Controls.Add(view);
             body.Resize += (s, e) => FitView();
 
@@ -208,6 +214,12 @@ namespace PhanTrang
                     row("compass", "Com-pa", "Kéo đầu phấn để vẽ cung tròn, kéo chân com-pa để mở rộng, kéo mũi kim để dời.");
                     tip("Danh sách lớp: gõ mỗi dòng một tên hoặc mở tệp .txt, .csv, Excel. Danh sách chỉ lưu trên máy này. Kéo góc dưới bên phải để phóng to thẻ, hoặc bấm nút phóng to trên đầu thẻ.");
                     break;
+                case "bangden":
+                    h(BangDen.CardTitle);
+                    lead(BangDen.CardBody);
+                    tip("Phấn Trắng chỉ mở trang khi thầy cô bấm vào liên kết bên dưới, cũng có ở khay hệ thống và Cài đặt › Giới thiệu.");
+                    foreach (var p in BangDen.Pages) B.Add(new GuideView.Block { Kind = "link", Text = p[1], Desc = "web:" + p[0] });
+                    break;
                 default:
                     h("Phím tắt");
                     lead("Các phím dùng được ở bất cứ đâu, kể cả khi đang trình chiếu.");
@@ -227,12 +239,11 @@ namespace PhanTrang
     /// <summary>Lays out and paints one guide page; its height follows the content (the parent panel scrolls).</summary>
     class GuideView : Control
     {
-        public class Block { public string Kind, Text, Desc, Icon; public string[] Items; public string[][] Pairs; public Rectangle Box; }
+        public class Block { public string Kind, Text, Desc, Icon; public string[] Items; public string[][] Pairs; public Rectangle Box, Hit; }
 
         readonly float k;
         List<Block> blocks = new List<Block>();
-        Rectangle linkRect;
-        bool linkHover;
+        Block hovered;                                  // the link under the mouse (a page can have several)
         public event Action<string> Action;
 
         public GuideView(float k)
@@ -373,28 +384,28 @@ namespace PhanTrang
                         case "link":
                             {
                                 var size = Ui.Measure(b.Text + "  ›", t);
-                                linkRect = new Rectangle(r.X, r.Y + S(8), size.Width, size.Height);
-                                using (var f = new Font(t, linkHover ? FontStyle.Underline : FontStyle.Regular))
-                                    Ui.Text(g, b.Text + "  ›", f, Theme.Green, linkRect, TextFormatFlags.Left);
+                                b.Hit = new Rectangle(r.X, r.Y + S(8), size.Width, size.Height);
+                                using (var f = new Font(t, hovered == b ? FontStyle.Underline : FontStyle.Regular))
+                                    Ui.Text(g, b.Text + "  ›", f, Theme.Green, b.Hit, TextFormatFlags.Left);
                                 break;
                             }
                     }
                 }
         }
 
-        Block LinkBlock { get { return blocks.FirstOrDefault(b => b.Kind == "link"); } }
+        Block LinkAt(Point p) { return blocks.FirstOrDefault(b => b.Kind == "link" && b.Hit.Contains(p)); }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            bool h = LinkBlock != null && linkRect.Contains(e.Location);
-            Cursor = h ? Cursors.Hand : Cursors.Default;
-            if (h != linkHover) { linkHover = h; Invalidate(); }
+            var h = LinkAt(e.Location);
+            Cursor = h != null ? Cursors.Hand : Cursors.Default;
+            if (h != hovered) { hovered = h; Invalidate(); }
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
         {
-            var l = LinkBlock;
-            if (l != null && linkRect.Contains(e.Location) && Action != null) Action(l.Desc);
+            var l = LinkAt(e.Location);
+            if (l != null && Action != null) Action(l.Desc);
         }
     }
 }

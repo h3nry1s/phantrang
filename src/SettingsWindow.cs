@@ -412,6 +412,7 @@ namespace PhanTrang
             update.LinkArea = new LinkArea(update.Text.Length - check.Length, check.Length);
             update.LinkClicked += (s, e) => app.CheckForUpdate();   // the same as «Thêm» › Cập nhật; never throws
             p.Add(update);
+            p.Add(new BangDenCard("gioi-thieu", p.Width, k, Theme.Cream) { Margin = new Padding(0, Px(10), 0, Px(10)) });
             p.Note("Phông chữ đi kèm (Be Vietnam Pro, Mali, Patrick Hand, Dancing Script, Charm) dùng giấy phép SIL Open Font License, xem thư mục assets\\fonts.");
             var folder = new LinkLabel { Text = "Mở thư mục cài đặt", AutoSize = true, Font = Ui.Body(k), Margin = new Padding(0, Px(8), 0, 0), LinkColor = Theme.Green, ActiveLinkColor = Theme.Green, LinkBehavior = LinkBehavior.HoverUnderline };
             folder.LinkClicked += (s, e) =>

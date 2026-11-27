@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace PhanTrang
 {
-    /// <summary>First run: a chalkboard greeting and three steps to start teaching.</summary>
+    /// <summary>First run: a chalkboard greeting, three steps to start teaching, and the Bảng Đen links.</summary>
     class WelcomeWindow : Form
     {
         readonly float k;
@@ -23,7 +23,7 @@ namespace PhanTrang
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Paper;
             k = DeviceDpi / 96f;
-            ClientSize = new Size(S(640), S(580));
+            ClientSize = new Size(S(640), S(730));   // room for the «Bảng Đen dùng hằng ngày» card under the steps
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
 
@@ -38,11 +38,14 @@ namespace PhanTrang
             settings.Location = new Point(start.Left - S(12) - settings.Width, y);
             autostart.Location = new Point(S(44), y + (start.Height - autostart.PreferredSize.Height) / 2);
             stats.Location = new Point(S(44), y - S(40));
+            var bangDen = new BangDenCard("chao", ClientSize.Width - S(88), k, Theme.Paper);
+            bangDen.Location = new Point(S(44), stats.Top - S(14) - bangDen.Height);
             stats.CheckedChanged += (s, e) => Settings.UsageStats = stats.Checked;
             settings.Click += (s, e) => { Settings.LaunchAtLogin = autostart.Checked; Close(); if (OpenGuide != null) OpenGuide(); };
             start.Click += (s, e) => { Settings.LaunchAtLogin = autostart.Checked; Close(); if (StartTeaching != null) StartTeaching(); };
             Controls.Add(autostart);
             Controls.Add(stats);
+            Controls.Add(bangDen);
             Controls.Add(settings);
             Controls.Add(start);
             AcceptButton = null;
