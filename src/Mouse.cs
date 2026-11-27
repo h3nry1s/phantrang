@@ -32,8 +32,15 @@ namespace PhanTrang
         public volatile Func<int, int, bool> HoleTest;
         public volatile int BypassKey = Win32.Vk.Alt;
         public Action<GateEvent> Report;
+        volatile RECT[] area = { new RECT() };   // a one-item array, so the hook thread always reads a whole RECT
 
-        readonly LowLevelProc callback;     // kept in a field: the delegate must outlive the hook
+        /// <summary>
+        /// The monitor the board is on, in desktop pixels. Outside it the mouse is the ordinary Windows mouse:
+        /// presses go through and moves are not reported. An empty area means the whole desktop.
+        /// </summary>
+        public RECT CaptureArea { get { return area[0]; } set { area = new[] { value }; } }
+
+        readonly LowLevelProc callback;    // kept in a field: the delegate must outlive the hook
         Thread worker;
         uint workerId;
         IntPtr handle;
@@ -145,11 +152,13 @@ namespace PhanTrang
 
             if (msg == Win32.Wm.MouseMove)
             {
-                if (Capturing) Send(GateKind.Move, -1, pt);
+                // a press we kept keeps its moves, even off the board, so the app can end that line at once
+                if (Capturing && (BoardScreen.Owns(CaptureArea, pt.X, pt.Y) || owner[0] == 1 || owner[1] == 1)) Send(GateKind.Move, -1, pt);
             }
             else if (button >= 0 && down)
             {
-                if (Capturing && !injected)
+                // off the board's monitor the mouse is the ordinary Windows mouse
+                if (Capturing && !injected && BoardScreen.Owns(CaptureArea, pt.X, pt.Y))
                 {
                     bool bypass = BypassHeld;
                     if (!bypass && !InHole(pt))
@@ -170,6 +179,25 @@ namespace PhanTrang
                 if (was == 2) Send(GateKind.BypassUp, button, pt);
             }
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Which monitor the board (the drawing layer) is on, as plain arithmetic for the self-tests: the toolbar's
+    /// monitor, whatever the mouse does. The other monitors keep the ordinary Windows mouse.
+    /// </summary>
+    public static class BoardScreen
+    {
+        /// <summary>Whether a point belongs to the board: inside its monitor (an empty area = the whole desktop).</summary>
+        public static bool Owns(RECT board, int x, int y)
+        {
+            return board.Width <= 0 || board.Height <= 0 || board.Contains(x, y);
+        }
+
+        /// <summary>The monitor for the board: the toolbar's once it has one, else the mouse's.</summary>
+        public static ScreenInfo Choose(bool barHasMonitor, ScreenInfo bar, ScreenInfo mouse)
+        {
+            return barHasMonitor && bar.Bounds.Width > 0 && bar.Bounds.Height > 0 ? bar : mouse;
         }
     }
 

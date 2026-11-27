@@ -601,6 +601,71 @@ static class T
             Eq(2, seen.Count(e => e.Kind == GateKind.Up), "báo buông cả hai nút");
             Check(!gate.Decide(Win32.Wm.LButtonUp, false, new POINT(500, 400)), "lần buông thật đến muộn không bị nuốt nữa");
         });
+        Run("hai màn hình: nhấn ở màn hình không có bảng đi thẳng xuống Windows, không báo gì", () =>
+        {
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, CaptureArea = new RECT(1920, 0, 3200, 800), BypassProbe = () => false, Report = e => seen.Add(e) };
+            Check(!gate.Decide(Win32.Wm.MouseMove, false, new POINT(500, 400)), "di chuột ngoài bảng");
+            Check(!gate.Decide(Win32.Wm.LButtonDown, false, new POINT(500, 400)), "nhấn trái ngoài bảng");
+            Check(!gate.Decide(Win32.Wm.LButtonUp, false, new POINT(500, 400)), "buông trái ngoài bảng");
+            Check(!gate.Decide(Win32.Wm.RButtonDown, false, new POINT(1919, 0)), "nhấn phải sát mép bảng");
+            Check(!gate.Decide(Win32.Wm.RButtonUp, false, new POINT(1919, 0)), "buông phải");
+            Eq(0, seen.Count, "không báo sự kiện nào");
+        });
+        Run("hai màn hình: nhấn trên màn hình có bảng thì vẫn là nét vẽ", () =>
+        {
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, CaptureArea = new RECT(1920, 0, 3200, 800), BypassProbe = () => false, Report = e => seen.Add(e) };
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(2000, 300));
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(1920, 0)), "nhấn ở góc trên trái của bảng: giữ lại");
+            Check(gate.Decide(Win32.Wm.LButtonUp, false, new POINT(2500, 799)), "buông trên bảng");
+            Eq(GateKind.Move, seen[0].Kind, "di chuột trên bảng được báo");
+            Eq(GateKind.Down, seen[1].Kind, "nhấn");
+            Eq(GateKind.Up, seen[2].Kind, "buông");
+        });
+        Run("hai màn hình: nhấn trên bảng rồi kéo sang màn hình kia mới buông → vẫn báo buông, không lọt", () =>
+        {
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, CaptureArea = new RECT(1920, 0, 3200, 800), BypassProbe = () => false, Report = e => seen.Add(e) };
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(2000, 300)), "nhấn trên bảng");
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(1000, 300));
+            Check(gate.Decide(Win32.Wm.LButtonUp, false, new POINT(1000, 300)), "buông ở màn hình kia vẫn là của bảng");
+            Eq(GateKind.Move, seen[1].Kind, "đang giữ: vẫn báo di chuột ra ngoài để kết thúc nét");
+            Eq(GateKind.Up, seen.Last().Kind, "báo buông");
+            seen.Clear();
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(1000, 310));
+            Eq(0, seen.Count, "đã buông: di chuột ngoài bảng không báo nữa");
+        });
+        Run("hai màn hình: bảng ở màn hình bên trái (toạ độ âm)", () =>
+        {
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, CaptureArea = new RECT(-2560, -360, 0, 1080), BypassProbe = () => false, Report = e => seen.Add(e) };
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(-1, -360)), "nhấn trên bảng (toạ độ âm)");
+            Check(gate.Decide(Win32.Wm.LButtonUp, false, new POINT(-1, -360)), "buông");
+            Check(!gate.Decide(Win32.Wm.LButtonDown, false, new POINT(0, 500)), "nhấn ở màn hình chính");
+            Check(!gate.Decide(Win32.Wm.LButtonUp, false, new POINT(0, 500)), "buông");
+            Eq(2, seen.Count, "chỉ cặp nhấn/buông trên bảng được báo");
+        });
+        Run("chưa đặt khung bảng (rỗng): chặn cả màn hình như trước", () =>
+        {
+            var gate = new ClickGate { Capturing = true, BypassProbe = () => false };
+            Check(gate.CaptureArea.Width == 0, "mặc định rỗng");
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(-3000, 5000)), "nhấn ở đâu cũng giữ");
+            Check(gate.Decide(Win32.Wm.LButtonUp, false, new POINT(-3000, 5000)), "buông");
+            Check(BoardScreen.Owns(new RECT(), 99999, -99999), "khung rỗng: của bảng");
+            Check(BoardScreen.Owns(new RECT(0, 0, 1920, 1080), 1919, 1079), "góc dưới phải trong khung");
+            Check(!BoardScreen.Owns(new RECT(0, 0, 1920, 1080), 1920, 500), "mép phải là của màn hình bên cạnh");
+        });
+        Run("bảng ở màn hình của thanh công cụ, không đi theo chuột", () =>
+        {
+            var main = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1040), Scale = 1.5 };
+            var proj = new ScreenInfo { Bounds = new RECT(1920, 0, 3200, 800), Work = new RECT(1920, 0, 3200, 800), Scale = 1 };
+            Check(BoardScreen.Choose(true, proj, main).Bounds.SameAs(proj.Bounds), "chuột ở màn hình chính, thanh ở máy chiếu: bảng ở máy chiếu");
+            Eq(1.0, BoardScreen.Choose(true, proj, main).Scale, "tỉ lệ DPI theo màn hình của thanh");
+            Check(BoardScreen.Choose(true, main, proj).Bounds.SameAs(main.Bounds), "ngược lại");
+            Check(BoardScreen.Choose(false, proj, main).Bounds.SameAs(main.Bounds), "thanh chưa có màn hình: theo chuột");
+            Check(BoardScreen.Choose(true, new ScreenInfo(), main).Bounds.SameAs(main.Bounds), "màn hình của thanh rỗng: theo chuột");
+        });
         Run("nhấn giả lập (phần mềm khác gửi) không bị giữ lại", () =>
         {
             var seen = new List<GateEvent>();

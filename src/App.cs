@@ -9,8 +9,8 @@ using Microsoft.Win32;
 namespace PhanTrang
 {
     /// <summary>
-    /// The running app: it waits in the tray, and while switched on it covers the monitor under the mouse with the
-    /// see-through layer, shows the toolbar, hides the Windows pointer behind its own, and turns clicks into chalk,
+    /// The running app: it waits in the tray, and while switched on it covers the toolbar's monitor with the
+    /// see-through layer (other monitors keep the ordinary mouse), shows the toolbar, hides the Windows pointer behind its own, and turns clicks into chalk,
     /// ink, stamps and text. This part holds the on/off switch, the frame loop and the mouse handling; the toolbar,
     /// lessons and tray live in the other TeacherApp files.
     /// </summary>
@@ -233,11 +233,14 @@ namespace PhanTrang
             if (MouseMode) Settings.Tool = "pointer";   // switching on means: show the chalk
             windowsPointer = false;
             Stage.Look.Hidden = false;
-            var screen = Win32.ScreenAtCursor();
+            // the board goes on the toolbar's monitor (the one it was last dropped on), not wherever the mouse is
+            var mouseScreen = Win32.ScreenAtCursor();
+            toolbar.Follow(mouseScreen);
+            var screen = BoardScreen.Choose(toolbar.HasMonitor, toolbar.Monitor, mouseScreen);
             work = screen.Work; screenScale = screen.Scale;
             layer.Cover(screen.Bounds);
+            gate.CaptureArea = screen.Bounds;
             ApplySettings();
-            toolbar.Follow(screen);
             layer.Show();
             toolbar.Show();
             showBarUntil = Now + 3;
@@ -477,18 +480,25 @@ namespace PhanTrang
             CheckStuckButtons(now);
             if (!on) return;
 
-            var screen = Win32.ScreenAt(p.X, p.Y);
+            // the board stays on the toolbar's monitor: it moves only when the bar is dropped on another one
+            // (or its monitor was unplugged and the bar went back to the main one)
+            var mouseScreen = Win32.ScreenAt(p.X, p.Y);
+            toolbar.Follow(mouseScreen);
+            var screen = BoardScreen.Choose(toolbar.HasMonitor, toolbar.Monitor, mouseScreen);
             work = screen.Work; screenScale = screen.Scale;
             if (!screen.Bounds.SameAs(layer.Monitor))
             {
-                // the mouse went to another monitor: the layer follows it
                 if (leftHeld) { leftHeld = false; Stage.EndAll(); Stage.Look.Held = false; }
                 layer.Cover(screen.Bounds);
+                gate.CaptureArea = screen.Bounds;
                 Stage.Look.EraserRadius = Settings.Tool == "eraser" ? Stage.InkWidth * 3.5f : 0;
                 RefreshTyping();
                 showBarUntil = Math.Max(showBarUntil, now + 1.5);
             }
-            toolbar.Follow(screen);
+
+            // off the board's monitor the mouse is the ordinary Windows mouse; a line held across the edge ends there
+            bool offBoard = !BoardScreen.Owns(layer.Monitor, p.X, p.Y);
+            if (offBoard && leftHeld) { leftHeld = false; Stage.EndAll(); Stage.Look.Held = false; toolbar.Rebuild(); }
 
             var zones = Zones(now);
             bool overZone = zones.Any(z => z.Contains(p.X, p.Y));
@@ -498,7 +508,7 @@ namespace PhanTrang
 
             bool drawing = Stage.IsDrawing;
             bool bypass = gate.BypassHeld;
-            bool wantWindowsPointer = !drawing && ((bypass && !Settings.InteractKeepsPointer) || overZone || menuOpen || dialogOpen || MouseMode || Settings.Tool == "image");
+            bool wantWindowsPointer = !drawing && ((bypass && !Settings.InteractKeepsPointer) || overZone || offBoard || menuOpen || dialogOpen || MouseMode || Settings.Tool == "image");
             if (wantWindowsPointer != windowsPointer)
             {
                 windowsPointer = wantWindowsPointer;

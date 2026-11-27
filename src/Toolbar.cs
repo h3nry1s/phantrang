@@ -187,6 +187,9 @@ namespace PhanTrang
         /// <summary>Fully shown (not hidden and not dimmed while drawing): only then do its buttons take clicks.</summary>
         public bool Revealed { get { return wantOpacity >= 0.99; } }
         public bool Dragging { get { return dragging; } }
+        /// <summary>The bar's own monitor (valid once <see cref="HasMonitor"/>): the board stays on it.</summary>
+        public ScreenInfo Monitor { get { return monitor; } }
+        public bool HasMonitor { get { return hasMonitor; } }
 
         /// <summary>The saved place if it was saved on this monitor (or before monitors were remembered), else the usual place.</summary>
         void LoadShift()
