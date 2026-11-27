@@ -55,4 +55,4 @@ MIT (`LICENSE`). Phông chữ và dữ liệu bản đồ: `THIRD-PARTY-NOTICES.
 
 ## Tác giả
 
-Phát triển bởi **Viên Thế Hưng**. Góp ý, đề xuất chỉnh sửa: **[vienhung.work@gmail.com](mailto:vienhung.work@gmail.com)** hoặc mục [Issues](https://github.com/h3nry1s/phantrang/issues).
+Phát triển bởi **Viên Thế Hưng**. Góp ý, đề xuất chỉnh sửa: **[lienhe@phantrang.org](mailto:lienhe@phantrang.org)** hoặc mục [Issues](https://github.com/h3nry1s/phantrang/issues).
