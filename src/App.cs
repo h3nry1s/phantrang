@@ -120,7 +120,6 @@ namespace PhanTrang
             look.EraserRadius = Settings.Tool == "eraser" ? Stage.InkWidth * 3.5f : 0;
             Stage.InkColor = Catalog.InkColor;
             Stage.WidthFactor = Catalog.WidthFactor;
-            Stage.FadeAfter = Settings.FadeSeconds;
             Stage.VanishAfter = Settings.VanishSeconds;
             Stage.TypeLines = Settings.TypeLines;
             Stage.Invalidate();

@@ -210,6 +210,7 @@ namespace PhanTrang
         {
             if (settingsWin == null || settingsWin.IsDisposed)
             {
+                Usage.Count("settings.open");
                 settingsWin = new SettingsWindow(this);
                 settingsWin.FormClosed += (s, e) => settingsWin = null;
                 settingsWin.Show();
@@ -236,6 +237,7 @@ namespace PhanTrang
         {
             if (guide == null || guide.IsDisposed)
             {
+                Usage.Count("guide.open");
                 guide = new GuideWindow();
                 guide.OpenSettings += ShowSettings;
                 guide.FormClosed += (s, e) => guide = null;
@@ -272,6 +274,8 @@ namespace PhanTrang
             bool demo = args.Contains("--demo") || args.Contains("--demo-type");
             if (!args.Contains("--on") && !demo) After(250, UpdateQuickButton);
             if (!Settings.WelcomeShown || args.Contains("--welcome")) After(300, ShowWelcome);
+            string fadeNotice = Settings.FadeNotice;   // once, after «Mờ sau n giây» became «Vẽ tạm»
+            if (fadeNotice != null) After(1200, () => { Settings.FadeNoticeShown(); Say(fadeNotice); });
             string page = Value(args, "--page");
             if (args.Contains("--settings") || page != null) After(300, () => { ShowSettings(); if (page != null) settingsWin.ShowPage(page); });
             if (args.Contains("--on")) After(400, TurnOn);

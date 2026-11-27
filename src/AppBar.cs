@@ -342,6 +342,25 @@ namespace PhanTrang
             count = "more." + rest.Substring(rest.LastIndexOf(':') + 1);
             return menu ? "more:" + rest : rest;
         }
+
+        /// <summary>
+        /// The usage key of a press on the bar (after <see cref="Unwrap"/>): Hoàn tác, Làm lại, Xoá, a colour, page back or
+        /// on, and «Thêm» being opened (not closed). Null for the rest. Only the bar's buttons count, not Ctrl+Z or the tray.
+        /// </summary>
+        public static string PressKey(string id, string openChoices)
+        {
+            if (id == null) return null;
+            switch (id)
+            {
+                case "undo": return "undo";
+                case "redo": return "redo";
+                case "clear": return "clear";
+                case "prev": return "page.prev";
+                case "next": return "page.next";
+                case "more:extra": return openChoices == "extra" ? null : "more.open";
+            }
+            return id.StartsWith("color:", StringComparison.Ordinal) ? "color" : null;
+        }
     }
 
     /// <summary>The toolbar's buttons and what they do.</summary>
@@ -466,6 +485,8 @@ namespace PhanTrang
             string countKey;
             id = BarLayout.Unwrap(id, out countKey);   // a press from the «Thêm» row: counted, then handled like the bar's own button
             if (countKey != null) Usage.Count(countKey);
+            string pressKey = BarLayout.PressKey(id, toolbar.OpenChoices);
+            if (pressKey != null) Usage.Count(pressKey);
             if (id == "more:" + BarLayout.ClassPick) { ShowClassPicker(); return; }   // «Đang dạy · Lớp 6A ⌄»: the class menu
             if (id == "more:class" && toolbar.OpenChoices != "class") Usage.Count("bar.class");   // the «Lớp học» row opens
             int colon = id.IndexOf(':');

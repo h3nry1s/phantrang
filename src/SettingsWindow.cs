@@ -309,9 +309,7 @@ namespace PhanTrang
             p.Add(new ChoiceGrid(ChoiceGrid.Look.Strip, Catalog.TextSizes, id => Settings.TextSize == id, id => Settings.TextSize = id, k, p.Width));
             p.Row("Kẻ dòng khi gõ chữ", "Hiện các dòng kẻ mờ ngang bảng; bấm vào dòng nào thì chữ nằm ngay ngắn trên dòng đó.", Switch(Settings.TypeLines, v => Settings.TypeLines = v));
             p.Heading("Nét vẽ");
-            p.Row("Nét trên slide", "Nét trên bảng luôn được giữ lại.", PickNumber(new[] { 0.0, 1, 3, 5, 10 },
-                new[] { "Giữ đến khi xoá", "Mờ sau 1 giây", "Mờ sau 3 giây", "Mờ sau 5 giây", "Mờ sau 10 giây" }, Settings.FadeSeconds, 0, v => Settings.FadeSeconds = v));
-            p.Row("Vẽ tạm", "Nét vẽ bằng công cụ “Vẽ tạm” tự biến mất, không cần lau.", PickNumber(new[] { 1.0, 2, 3, 5 },
+            p.Row("Vẽ tạm", "Nét vẽ bằng công cụ “Vẽ tạm” tự biến mất, không cần lau.", PickNumber(Settings.VanishChoices,
                 new[] { "Mất sau 1 giây", "Mất sau 2 giây", "Mất sau 3 giây", "Mất sau 5 giây" }, Settings.VanishSeconds, 1, v => Settings.VanishSeconds = v));
             var widthIds = Catalog.Widths.Select(w => w[0]).ToArray();
             p.Row("Độ dày nét", null, Pick(Catalog.Widths.Select(w => w[1]).ToArray(), Array.IndexOf(widthIds, Settings.PenWidth), i => Settings.PenWidth = widthIds[i]));

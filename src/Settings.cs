@@ -81,6 +81,7 @@ namespace PhanTrang
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+            MergeFade();
         }
 
         static void Write()
@@ -154,10 +155,51 @@ namespace PhanTrang
 
         // ---- timing ----
 
-        /// <summary>Seconds before ink on the screen fades; 0 = it stays until cleared.</summary>
-        public static double FadeSeconds { get { return Number("fade", 0, 0, 600); } set { SetNumber("fade", value); } }
         /// <summary>Seconds before a "Vẽ tạm" line disappears.</summary>
         public static double VanishSeconds { get { return Number("vanish", 2, 0.5, 60); } set { SetNumber("vanish", value); } }
+        /// <summary>The choices of «Vẽ tạm» in Settings.</summary>
+        public static readonly double[] VanishChoices = { 1, 2, 3, 5 };
+
+        /// <summary>
+        /// Once, on loading a caidat.ini of an older version: the old «Nét trên slide: mờ sau n giây» (key "fade") becomes
+        /// «Vẽ tạm». fade &gt; 0: "vanish" takes the nearest choice (unless the teacher had picked one), the Viết mode starts on
+        /// Vẽ tạm, and a one-time notice is queued ("fadeNotice"). The key "fade" goes; "fadeMerged=1" marks it done.
+        /// Nothing is written when there is no "fade" key (new computers, already merged).
+        /// </summary>
+        static void MergeFade()
+        {
+            string raw;
+            if (!store.TryGetValue("fade", out raw)) return;
+            store.Remove("fade");
+            double fade;
+            if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out fade) && fade > 0 && !double.IsNaN(fade) && !double.IsInfinity(fade))
+            {
+                if (!store.ContainsKey("vanish"))
+                {
+                    double best = VanishChoices.OrderBy(c => Math.Abs(c - fade)).ThenByDescending(c => c).First();
+                    store["vanish"] = best.ToString(CultureInfo.InvariantCulture);
+                }
+                store["writeTool"] = "vanish";
+                store["fadeNotice"] = "1";
+            }
+            store["fadeMerged"] = "1";
+            Write();
+        }
+
+        /// <summary>The one-time notice after <see cref="MergeFade"/>, or null when there is none to show.</summary>
+        public static string FadeNotice
+        {
+            get
+            {
+                if (Text("fadeNotice", null) != "1") return null;
+                string n = VanishSeconds.ToString(CultureInfo.InvariantCulture);
+                return "Từ bản này, nét tự mờ nằm ở nút Vẽ tạm (Viết › ⌄ cạnh Vẽ tay › Vẽ tạm). Thầy cô đã chọn cho nét trên slide tự mờ, "
+                    + "nên Phấn Trắng đặt sẵn Vẽ tạm, nét mất sau " + n + " giây. Nét vẽ bằng Bút nay giữ đến khi xoá.";
+            }
+        }
+
+        /// <summary>The notice was shown: never again.</summary>
+        public static void FadeNoticeShown() { if (store.Remove("fadeNotice")) Write(); }
 
         // ---- look & behaviour ----
 

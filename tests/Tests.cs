@@ -2101,11 +2101,10 @@ static class T
             var sc = screenStage();
             sc.Freeze(fakeShot(320, 180));
             Eq(160, sc.Book.Frozen.Backdrop.Width, "co vừa rộng"); Eq(90, sc.Book.Frozen.Backdrop.Height, "cao");
-            sc.FadeAfter = 1;
             sc.BeginStroke(new PointF(10, 10), false); sc.ExtendStroke(new PointF(50, 10)); sc.EndAll();
             foreach (var m in sc.Current.Marks) { m.Start = -1000; m.Done = -1000; }
             sc.Frame(5, 5, 0.016, Clock.Now);
-            Eq(1, sc.Current.Marks.Count, "trên ảnh nét không tự mờ như trên màn hình");
+            Eq(1, sc.Current.Marks.Count, "trên ảnh nét không tự mờ");
             sc.View.ZoomAt(new PointF(80, 45), 3);
             sc.SetBoard("green");
             Check(sc.Book.Frozen == null && sc.Book.OnBoard && sc.View.IsIdentity, "mở bảng: thoát phóng, bảng ở 100%");
@@ -2305,6 +2304,114 @@ static class T
                 foreach (var p in BangDen.Pages) Check(json.Contains("\"link." + p[0] + "\":1"), p[0] + " qua bộ lọc khoá");
             }
             finally { Usage.Asked -= listen; BangDen.Launch = launch; }
+        });
+        Console.WriteLine("\nKhoá đếm mới, gộp «Vẽ tạm» (YC-016)");
+        Run("nút trên thanh → khoá đếm: hoàn tác, làm lại, xoá, màu, lật trang, mở «Thêm»", () =>
+        {
+            Eq("undo", BarLayout.PressKey("undo", null), "undo"); Eq("redo", BarLayout.PressKey("redo", null), "redo");
+            Eq("clear", BarLayout.PressKey("clear", null), "clear");
+            Eq("color", BarLayout.PressKey("color:blue", null), "chọn màu"); Eq(null, BarLayout.PressKey("more:color", null), "mở ⌄ Màu không đếm");
+            Eq("page.prev", BarLayout.PressKey("prev", null), "trước"); Eq("page.next", BarLayout.PressKey("next", null), "sau");
+            Eq("more.open", BarLayout.PressKey("more:extra", null), "mở Thêm"); Eq(null, BarLayout.PressKey("more:extra", "extra"), "đóng Thêm không đếm");
+            Eq(null, BarLayout.PressKey("tool:draw", null), "nút khác"); Eq(null, BarLayout.PressKey(null, null), "null");
+            string count;
+            Eq("redo", BarLayout.PressKey(BarLayout.Unwrap("x:redo", out count), null), "Làm lại từ «Thêm» cũng đếm redo");
+        });
+        Func<List<string>> allKeys = () =>
+        {
+            var keys = new List<string> { "on", "start", "lesson.new", "lesson.spare", "export.png", "export.pdf", "image.add", "bar.compact", "bar.full", "bar.class",
+                "zoom.screen", "zoom.wheel", "zoom.pan", "zoom.button", "zoom.pinch", StoreUpdate.CountCheck, StoreUpdate.CountInstall, StoreUpdate.CountStore,
+                "class.switch", "class.rename", "class.delete", "class.import", "class.add",
+                "undo", "redo", "clear", "color", "page.next", "page.prev", "more.open", "settings.try", "settings.open", "guide.open" };
+            keys.AddRange(new[] { "mouse", "pointer", "type", "draw", "vanish", "hl", "shape", "eraser", "image", "stamp", "pan" }.Select(t => "tool." + t));
+            keys.AddRange(Catalog.Boards.Select(b => b[0]).Where(b => b != "none").Select(b => "board." + b));
+            keys.AddRange(BarLayout.ClassTools.Concat(BarLayout.Instruments).Select(t => "class." + t[0]));
+            foreach (bool onBoard in new[] { true, false })
+                keys.AddRange(BarLayout.More(new BarState { Tool = "draw", OnBoard = onBoard, Board = onBoard ? "green" : "none", BoardLabel = "Bảng", PageLabel = "1 / 1", Stamps = new List<string>() })
+                    .Where(b => !b.Divider).Select(b => { string k; BarLayout.Unwrap(b.Id, out k); return k; }));
+            keys.AddRange(BangDen.Pages.Select(p => BangDen.CountKey(p[0])));
+            return keys.Distinct().ToList();
+        };
+        Run("ngân sách khoá: mỗi gói ≤ 60 khoá, khoá thừa sang gói sau, không mất khoá nào", () =>
+        {
+            var keys = allKeys();
+            foreach (var key in keys) Check(Usage.ValidKey(key), "khoá hợp lệ: " + key);
+            Check(keys.Count <= Usage.MaxPending, "tổng số khoá của app (" + keys.Count + ") ≤ số khoá giữ được giữa hai lần gửi");
+            var pending = keys.ToDictionary(k => k, k => 2);
+            var sent = new List<string>();
+            while (pending.Count > 0)
+            {
+                var batch = Usage.TakeBatch(pending);
+                Check(batch.Count > 0 && batch.Count <= Usage.MaxKeys, "gói ≤ 60");
+                string json = Usage.Payload("id", "1", "store", "10", batch);
+                foreach (var k in batch.Keys) Check(json.Contains("\"" + k + "\":2"), k + " có trong gói");
+                sent.AddRange(batch.Keys);
+            }
+            Eq(keys.Count, sent.Distinct().Count(), "mọi khoá đều được gửi");
+            Eq(keys.Count, sent.Count, "không gửi trùng");
+        });
+        Func<string[], string> fadeFolder = lines =>
+        {
+            string folder = Path.Combine(Tmp, "caidat-mo-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            Directory.CreateDirectory(folder);
+            if (lines != null) File.WriteAllLines(Path.Combine(folder, "caidat.ini"), lines, Encoding.UTF8);
+            Settings.Dir = folder;
+            Settings.Load();
+            return Path.Combine(folder, "caidat.ini");
+        };
+        Run("tệp cài đặt cũ fade=3 → Vẽ tạm 3 giây, Viết mở Vẽ tạm, báo một lần; chạy lại không đổi", () =>
+        {
+            try
+            {
+                string ini = fadeFolder(new[] { "fade=3", "writeTool=draw", "sound=0" });
+                Near(3, Settings.VanishSeconds, 1e-9, "vanish"); Eq("vanish", Settings.WriteTool, "công cụ viết");
+                var text = File.ReadAllLines(ini);
+                Check(!text.Any(l => l.StartsWith("fade=")) && text.Contains("fadeMerged=1"), "bỏ fade, ghi cờ");
+                Check(!Settings.Sound, "cài đặt khác giữ nguyên");
+                string notice = Settings.FadeNotice;
+                Check(notice != null && notice.Contains("3 giây") && notice.Contains("Vẽ tạm"), "thông báo: " + notice);
+                Settings.FadeNoticeShown();
+                Settings.Load();
+                Eq(null, Settings.FadeNotice, "chỉ báo một lần");
+                string before = File.ReadAllText(ini);
+                Settings.Load();
+                Eq(before, File.ReadAllText(ini), "chạy lần hai không đổi gì");
+            }
+            finally { Settings.Dir = null; Settings.Load(); }
+        });
+        Run("gộp «Mờ sau n giây»: fade=0, giá trị lạ, fade=7/10, vanish thầy cô đã chọn thắng, máy mới", () =>
+        {
+            try
+            {
+                string ini = fadeFolder(new[] { "fade=0", "writeTool=draw" });
+                Eq("draw", Settings.WriteTool, "fade=0: không đổi công cụ"); Eq(null, Settings.FadeNotice, "fade=0: không báo");
+                Check(!File.ReadAllLines(ini).Any(l => l.StartsWith("fade=")), "fade=0: bỏ khoá");
+                fadeFolder(new[] { "fade=abc" });
+                Eq("type", Settings.WriteTool, "lạ: mặc định"); Eq(null, Settings.FadeNotice, "lạ: không báo"); Near(2, Settings.VanishSeconds, 1e-9, "lạ: vanish mặc định");
+                fadeFolder(new[] { "fade=7" }); Near(5, Settings.VanishSeconds, 1e-9, "7 → 5");
+                fadeFolder(new[] { "fade=10" }); Near(5, Settings.VanishSeconds, 1e-9, "10 → 5");
+                fadeFolder(new[] { "fade=1" }); Near(1, Settings.VanishSeconds, 1e-9, "1 → 1");
+                fadeFolder(new[] { "fade=5", "vanish=1" });
+                Near(1, Settings.VanishSeconds, 1e-9, "vanish đã chọn thắng"); Eq("vanish", Settings.WriteTool, "vẫn đặt Vẽ tạm");
+                Check(Settings.FadeNotice.Contains("1 giây"), "thông báo nói đúng số giây đang dùng");
+                ini = fadeFolder(null);
+                Check(!File.Exists(ini), "máy mới: không ghi tệp"); Eq(null, Settings.FadeNotice, "máy mới: không báo");
+            }
+            finally { Settings.Dir = null; Settings.Load(); }
+        });
+        Run("nét thường trên màn hình giữ đến khi xoá; chỉ nét Vẽ tạm tự mất", () =>
+        {
+            var sc = new Stage(); sc.Resize(800, 450); sc.RefH = 450;
+            sc.VanishAfter = 1;
+            double now = Clock.Now;
+            var keep = Stroke(5, 10, 10); keep.Done = now - 100;
+            var gone = Stroke(5, 40, 40); gone.Temporary = true; gone.Done = now - 100;
+            sc.Current.Marks.Add(keep); sc.Current.Marks.Add(gone);
+            sc.Frame(0, 0, 0.01, now);
+            Check(sc.Current.Marks.Contains(keep), "nét thường còn");
+            Check(!sc.Current.Marks.Contains(gone), "nét Vẽ tạm đã mất");
+            Check(!sc.IsSettling || sc.Look.Moving(Clock.Now), "không còn gì đang mờ dần");
+            Check(typeof(Stage).GetField("FadeAfter") == null, "Stage không còn FadeAfter");
         });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");

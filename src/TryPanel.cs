@@ -19,7 +19,7 @@ namespace PhanTrang
         Bitmap page;
         double last;
         PointF mouse, pressedAt;
-        bool over, drawing, preciseTimer;
+        bool over, drawing, preciseTimer, tried;
         static Cursor invisible;
 
         public TryPanel(TeacherApp app)
@@ -144,6 +144,7 @@ namespace PhanTrang
             mouse = e.Location;
             stage.Look.Press();
             stage.Look.Tap(mouse);
+            if (!tried) { tried = true; Usage.Count("settings.try"); }   // once per Settings window: was «Thử ngay» used at all
             if (e.Button == MouseButtons.Left) { drawing = true; pressedAt = mouse; }
             Wake();
             Step();

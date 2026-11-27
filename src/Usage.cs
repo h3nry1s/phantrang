@@ -21,8 +21,25 @@ namespace PhanTrang
     public static class Usage
     {
         public const string Endpoint = "https://phantrang.org/api/u";
-        public const int MaxKeys = 60, MaxCount = 100000;
+        /// <summary>MaxKeys: names in one report (the server reads no more); MaxPending: names kept between reports.</summary>
+        public const int MaxKeys = 60, MaxPending = 2 * MaxKeys, MaxCount = 100000;
         static readonly Regex KeyRule = new Regex(@"^[a-z0-9][a-z0-9.\-]{0,39}$");
+
+        /// <summary>
+        /// The next report out of what is pending: at most <see cref="MaxKeys"/> names (in name order, as
+        /// <see cref="Payload"/> writes them); the rest stays in 'pending' for the following report, so nothing is dropped.
+        /// </summary>
+        public static Dictionary<string, int> TakeBatch(Dictionary<string, int> pending)
+        {
+            var batch = new Dictionary<string, int>();
+            foreach (var key in pending.Keys.Where(k => k != null && KeyRule.IsMatch(k)).OrderBy(k => k, StringComparer.Ordinal).Take(MaxKeys).ToList())
+            {
+                batch[key] = pending[key];
+                pending.Remove(key);
+            }
+            pending.Keys.Where(k => k == null || !KeyRule.IsMatch(k)).ToList().ForEach(k => pending.Remove(k));
+            return batch;
+        }
         static readonly Dictionary<string, int> counts = new Dictionary<string, int>();
         static readonly object gate = new object();
         static Timer timer;
@@ -53,7 +70,7 @@ namespace PhanTrang
             {
                 int n;
                 counts.TryGetValue(key, out n);
-                if (n == 0 && counts.Count >= MaxKeys) return;
+                if (n == 0 && counts.Count >= MaxPending) return;   // more names than one report holds wait for the next one
                 counts[key] = Math.Min(MaxCount, n + 1);
             }
         }
@@ -95,8 +112,7 @@ namespace PhanTrang
             lock (gate)
             {
                 if (counts.Count == 0) { sending = 0; return; }
-                batch = new Dictionary<string, int>(counts);
-                counts.Clear();
+                batch = TakeBatch(counts);
             }
             string body = Payload(who, Version, Channel, Environment.OSVersion.Version.ToString(), batch);
             Action post = () =>

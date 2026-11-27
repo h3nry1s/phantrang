@@ -457,8 +457,6 @@ namespace PhanTrang
 
         public Color InkColor = Theme.Red;
         public double WidthFactor = 1;
-        /// <summary>Seconds after which ink on the screen (not the board) fades; 0 = it stays.</summary>
-        public double FadeAfter;
         /// <summary>Seconds after which a "Vẽ tạm" line fades.</summary>
         public double VanishAfter = 2;
 
@@ -488,8 +486,6 @@ namespace PhanTrang
 
         /// <summary>The current sheet is shown through <see cref="View"/> (a board page, the frozen screen); otherwise page = screen.</summary>
         bool Viewed { get { return Book.Zoomable && !View.IsIdentity; } }
-        /// <summary>Ink on the live screen fades after <see cref="FadeAfter"/>; on a board page or the frozen screen it stays.</summary>
-        bool ScreenFades { get { return FadeAfter > 0 && !Book.Zoomable; } }
         /// <summary>How many screen pixels one page unit takes right now.</summary>
         public float PageZoom { get { return Viewed ? View.Zoom : 1; } }
         public PointF ToPage(PointF screen) { return Viewed ? View.ToPage(screen) : screen; }
@@ -549,8 +545,7 @@ namespace PhanTrang
             {
                 double now = Clock.Now;
                 if (Look.Moving(now)) return true;
-                bool fades = ScreenFades;
-                return Current.Marks.Any(m => (m.Finished && (fades || m.Temporary)) || m.Animating(now));
+                return Current.Marks.Any(m => (m.Finished && m.Temporary) || m.Animating(now));
             }
         }
 
@@ -895,22 +890,21 @@ namespace PhanTrang
 
         // ---- frames ----
 
-        /// <summary>Fades screen ink and "Vẽ tạm" lines, removing them once gone; keeps popping stamps and the caret moving.</summary>
+        /// <summary>Fades "Vẽ tạm" lines, removing them once gone; keeps popping stamps and the caret moving.</summary>
         void Age(double now)
         {
             const double FadeLength = 0.6;
             var marks = Current.Marks;
-            bool screenFades = ScreenFades;
             for (int i = marks.Count - 1; i >= 0; i--)
             {
                 var m = marks[i];
                 if (m.Animating(now)) Touch(m.Bounds);
-                if (!m.Finished || !(m.Temporary || screenFades))
+                if (!m.Finished || !m.Temporary)
                 {
                     if (m.Alpha != 1) { m.Alpha = 1; Touch(m.Bounds); }
                     continue;
                 }
-                double t = now - m.Done - (m.Temporary ? VanishAfter : Math.Max(0.5, FadeAfter));
+                double t = now - m.Done - VanishAfter;
                 if (t <= 0) continue;
                 Touch(m.Bounds);
                 if (t >= FadeLength) { marks.RemoveAt(i); continue; }
