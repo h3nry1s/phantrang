@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace PhanTrang
 {
-    /// <summary>"Hướng dẫn sử dụng": six short topics, each a page of illustrated steps, with Trước / Tiếp to read in order.</summary>
+    /// <summary>"Hướng dẫn sử dụng": seven short topics, each a page of illustrated steps, with Trước / Tiếp to read in order.</summary>
     class GuideWindow : Form
     {
         readonly float k;
@@ -144,17 +144,22 @@ namespace PhanTrang
                     h("Bắt đầu");
                     lead("Phấn Trắng phủ một lớp trong suốt lên màn hình đang chiếu. Thầy cô chỉ bài, viết, chấm bài ngay trên slide hoặc trên bảng xanh. Tắt đi là màn hình trở lại như cũ.");
                     row("power", "Bật và tắt", "Nhấn " + toggle + ", bấm nút tròn ở góc dưới màn hình, hoặc bấm biểu tượng Phấn Trắng ở khay hệ thống rồi chọn “Bắt đầu dạy”. Muốn thoát hẳn, bấm biểu tượng ở khay hệ thống rồi chọn “Thoát Phấn Trắng”.");
-                    row("collapse", "Thanh công cụ ở đáy màn hình", "Mọi công cụ nằm ở đây. Giữ 6 chấm ở đầu thanh để kéo đi chỗ khác. Bấm ⌄ ở cuối thanh để thu gọn khi cần nhìn trọn slide.");
                     row("exit", "Tắt nhanh bằng Esc", "Nét vẽ trên slide sẽ được xoá. Các trang bảng vẫn được giữ lại.");
+                    row("type", "Thanh công cụ ở đáy màn hình", "Thanh Gọn có sẵn các nút: Chuột, Chỉ, Viết, Gõ chữ, Vẽ tay, Khăn lau, Màu, Hoàn tác, Bảng, Thêm, Thu gọn, Tắt. Nút có ⌄ mở thêm lựa chọn.");
+                    row("more", "Nút Thêm", "Chứa các nút ít dùng: Chấm bài, Hình, Ảnh (khi đang mở bảng), Lớp học, Làm lại, Xoá bảng. Bấm Thêm, một hàng nút mở ra phía trên.");
+                    row("collapse", "Dời và thu gọn thanh", "Giữ 6 chấm ở đầu thanh để kéo đi chỗ khác. Bấm Thu gọn khi cần nhìn trọn slide, bấm Mở rộng để hiện lại.");
+                    row("gear", "Thanh Gọn hay Đầy đủ", "Vào Cài đặt › Chung › Thanh công cụ. Chọn Đầy đủ thì mọi nút nằm ngay trên thanh, không có nút Thêm.");
+                    row("board", "Hai màn hình", "Kéo thanh công cụ sang màn hình kia: bảng vẽ đi theo thanh. Màn hình không có thanh dùng chuột bình thường.");
                     tip("Chưa nhớ nút nào làm gì? Rê chuột lên nút, tên nút hiện mờ trong chốc lát.");
+                    B.Add(new GuideView.Block { Kind = "link", Text = "Chọn thanh Gọn hoặc Đầy đủ trong Cài đặt", Desc = "settings" });
                     break;
                 case "modes":
                     h("Bốn chế độ");
-                    lead("Bên trái thanh công cụ là 4 chế độ. Phần giữa thanh đổi theo chế độ đang chọn.");
+                    lead("Bên trái thanh công cụ là các chế độ. Phần giữa thanh đổi theo chế độ đang chọn.");
                     row("mode:mouse", "Chuột", "Chuột Windows bình thường: chuyển slide, mở video. Nét đã vẽ vẫn nằm nguyên trên màn hình.");
                     row("mode:point", "Chỉ", "Viên phấn, thước gỗ, bút mực tím hoặc chấm laser. Bấm để chạm, cả lớp thấy một vòng sáng.");
-                    row("mode:write", "Viết", "Gõ chữ, Vẽ tay, Vẽ tạm (tự biến mất), Dạ quang, Hình, Khăn lau. Bấm lại nút đang chọn để về Chuột.");
-                    row("mode:grade", "Chấm bài", "Bấm vào bài làm để đóng dấu Điểm 10, Hoa điểm tốt, Tốt lắm!, Đúng, Sai, Ngôi sao.");
+                    row("mode:write", "Viết", "Gõ chữ, Vẽ tay, Khăn lau. Trên thanh Gọn, bấm ⌄ cạnh Vẽ tay để chọn Bút, Dạ quang hoặc Vẽ tạm (tự biến mất). Hình nằm trong nút Thêm. Bấm lại cây bút đang cầm để về Chuột.");
+                    row("mode:grade", "Chấm bài", "Trên thanh Gọn: bấm Thêm rồi Chấm bài. Bấm vào bài làm để đóng dấu Điểm 10, Hoa điểm tốt, Tốt lắm!, Đúng, Sai, Ngôi sao.");
                     tip("Đang ở chế độ Chỉ mà cần bấm vào slide: giữ " + alt + " rồi bấm.");
                     break;
                 case "type":
@@ -175,7 +180,7 @@ namespace PhanTrang
                     lead("Khi không có slide, mở bảng để viết như trên lớp.");
                     row("board", "Mở bảng", "Bấm nút Bảng hoặc nhấn " + board + ". Bấm ⌄ bên cạnh để đổi loại: xanh, đen, trắng, ô li, ô vuông, kẻ dòng.");
                     row("next", "Nhiều trang", "Bấm › để sang trang sau, + để thêm trang mới. Mỗi trang nhớ loại bảng riêng.");
-                    row("undo", "Lỡ tay", "Ctrl+Z để hoàn tác, Ctrl+Y để làm lại, kể cả sau khi Xoá hết nét.");
+                    row("undo", "Lỡ tay", "Ctrl+Z hoặc nút Hoàn tác bỏ thao tác vừa làm, kể cả Xoá bảng. Ctrl+Y hoặc Thêm › Làm lại để làm lại.");
                     tip("Trên bảng xanh và bảng đen, mực tối tự đổi thành phấn trắng để cuối lớp vẫn đọc rõ.");
                     break;
                 case "lesson":
@@ -193,7 +198,7 @@ namespace PhanTrang
                     break;
                 case "class":
                     h("Lớp học");
-                    lead("Nút Lớp học trên thanh công cụ: đồ dùng cho cả lớp cùng nhìn lên màn chiếu.");
+                    lead("Bấm Thêm › Lớp học (thanh Đầy đủ: nút Lớp học): đồ dùng cho cả lớp cùng nhìn lên màn chiếu.");
                     row("timer", "Đếm ngược", "Chọn 30 giây đến 15 phút, thêm bớt từng 10 giây hoặc 1 phút. Hết giờ có chuông.");
                     row("picker", "Gọi tên", "Bấm Quay để gọi ngẫu nhiên. Ai cũng được gọi một lần rồi mới quay lại từ đầu.");
                     row("groups", "Chia nhóm", "Chọn số nhóm rồi bấm Chia nhóm. Bấm “→ Thi đua” để các nhóm thành đội thi đua.");
