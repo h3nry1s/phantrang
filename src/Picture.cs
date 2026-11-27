@@ -52,6 +52,13 @@ namespace PhanTrang
 
         void Reframe() { Bounds = Geo.Box(Corners(), 8); }
 
+        public override void Rescale(float k, PointF shift)
+        {
+            center = Geo.Map(center, k, shift);
+            size = new SizeF(size.Width * k, size.Height * k);
+            Reframe();
+        }
+
         public override void Draw(Graphics g, double now)
         {
             if (Img == null) return;

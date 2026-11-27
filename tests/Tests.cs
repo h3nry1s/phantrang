@@ -388,6 +388,104 @@ static class T
             sc.NextPage(); Eq("oli", sc.Board, "trang 2");
             Check(sc.Book.HasLesson, "có nội dung");
         });
+
+        Console.WriteLine("\nĐổi màn hình khác độ phân giải: trang bảng co dãn theo");
+        Func<Sheet> mixed = () =>
+        {
+            var s = new Sheet { Board = "green" };
+            s.Add(Text("Bài 5: x² ≥ 0", 130, 86));
+            s.Add(Stroke(40, 300, 400));
+            var sh = new ShapeMark { Kind = "rect", Width = 6, Color = Color.Red, P0 = new PointF(200, 200) };
+            sh.SetEnd(new PointF(600, 300));
+            s.Add(sh);
+            var st = new StampMark { Kind = "diem10", Size = 92, Center = new PointF(900, 500) };
+            st.Layout();
+            s.Add(st);
+            var im = PictureMark.FromBytes(Png(40, 30));
+            im.Rect = new RectangleF(1000, 600, 400, 300); im.Angle = 30;
+            s.Add(im);
+            s.Caret = new PointF(130, 160);
+            return s;
+        };
+        Run("co dãn 1.5 quanh gốc: điểm, bề rộng, khung ảnh, Bounds", () =>
+        {
+            var s = mixed();
+            var pen = (PenMark)s.Marks[1]; var p5 = pen.Pts[5];
+            var b0 = s.Marks.Select(m => m.Bounds).ToArray();
+            s.Rescale(1.5f, PointF.Empty);
+            var t = (TextMark)s.Marks[0];
+            Near(195, t.Pos.X, 1e-3, "chữ x"); Near(129, t.Pos.Y, 1e-3, "chữ y"); Near(78, t.Px, 1e-3, "cỡ chữ");
+            Near(p5.X * 1.5, pen.Pts[5].X, 1e-3, "nét x"); Near(p5.Y * 1.5, pen.Pts[5].Y, 1e-3, "nét y"); Near(9, pen.Width, 1e-4, "bề rộng bút");
+            var sh = (ShapeMark)s.Marks[2];
+            Near(300, sh.P0.X, 1e-3, "hình P0"); Near(450, sh.P1.Y, 1e-3, "hình P1"); Near(9, sh.Width, 1e-4, "bề rộng hình");
+            var st = (StampMark)s.Marks[3];
+            Near(1350, st.Center.X, 1e-3, "dấu x"); Near(138, st.Size, 1e-3, "cỡ dấu");
+            var im = (PictureMark)s.Marks[4];
+            Near(1500, im.Rect.X, 1e-2, "ảnh x"); Near(900, im.Rect.Y, 1e-2, "ảnh y"); Near(600, im.Rect.Width, 1e-2, "ảnh rộng"); Near(30, im.Angle, 1e-3, "góc giữ nguyên");
+            Near(195, s.Caret.Value.X, 1e-3, "con trỏ gõ");
+            // Bounds follow: pen, shape, stamp and picture boxes grow about 1.5x (text box near it: glyphs scale)
+            for (int i = 1; i < 5; i++)
+            {
+                Near(b0[i].Width * 1.5, s.Marks[i].Bounds.Width, b0[i].Width * 0.1 + 12, "Bounds rộng #" + i);
+                Check(s.Marks[i].Bounds.Contains(new PointF(b0[i].X * 1.5f + b0[i].Width * 0.75f, b0[i].Y * 1.5f + b0[i].Height * 0.75f)), "Bounds chứa tâm #" + i);
+            }
+            Check(t.Bounds.Width > b0[0].Width * 1.3, "Bounds chữ lớn theo");
+        });
+        Run("co dãn 1.5 rồi 1/1.5: về như cũ", () =>
+        {
+            var s = mixed(); var r = mixed();
+            s.Rescale(1.5f, new PointF(-37, 0));
+            s.Rescale(1 / 1.5f, new PointF(37 / 1.5f, 0));
+            var a = (PenMark)s.Marks[1]; var b = (PenMark)r.Marks[1];
+            for (int i = 0; i < a.Pts.Count; i++) { Near(b.Pts[i].X, a.Pts[i].X, 1e-2, "nét x"); Near(b.Pts[i].Y, a.Pts[i].Y, 1e-2, "nét y"); }
+            Near(6, a.Width, 1e-4, "bề rộng");
+            Near(((PictureMark)r.Marks[4]).Rect.X, ((PictureMark)s.Marks[4]).Rect.X, 1e-2, "ảnh");
+            Near(((TextMark)r.Marks[0]).Px, ((TextMark)s.Marks[0]).Px, 1e-3, "cỡ chữ");
+        });
+        Run("đổi màn hình 1080p → 1440p → 1080p: nét về chỗ cũ (≤ 1 px), lớp màn hình bị xoá", () =>
+        {
+            var sc = new Stage(); sc.RefH = 1080; sc.Resize(1920, 1080);
+            sc.SetBoard("green");
+            sc.LoadPages(new List<Sheet> { mixed() }, "green");
+            var before = (PenMark)sc.Book.Pages[0].Marks[1];
+            var start = before.Pts.ToArray();
+            sc.RefH = 1440; sc.Resize(2560, 1440, true);
+            Near(start[7].X * 4 / 3.0, before.Pts[7].X, 1e-2, "trên 1440p: x nhân 4/3");
+            Near(8, before.Width, 1e-3, "bề rộng bút theo màn hình");
+            Check(!sc.CanUndo, "lịch sử hoàn tác được xoá (vị trí cũ không còn đúng)");
+            sc.RefH = 1080; sc.Resize(1920, 1080, true);
+            for (int i = 0; i < start.Length; i++) { Near(start[i].X, before.Pts[i].X, 1, "x #" + i); Near(start[i].Y, before.Pts[i].Y, 1, "y #" + i); }
+            Near(6, before.Width, 1e-3, "bề rộng về cũ");
+            // the screen sheet (ink over a slide) is wiped: the slide behind it changed
+            sc.SetBoard("none");
+            sc.AddStamp("sao", new PointF(100, 100));
+            Eq(1, sc.Book.Screen.Marks.Count, "có nét trên màn hình");
+            sc.Resize(2560, 1440, true);
+            Eq(0, sc.Book.Screen.Marks.Count, "lớp màn hình bị xoá");
+            Eq(5, sc.Book.Pages[0].Marks.Count, "trang bảng còn nguyên");
+        });
+        Run("màn hình khác tỉ lệ: canh giữa như khi mở bài (Lesson.Parse)", () =>
+        {
+            var pages = new List<Sheet> { mixed() };
+            string f = Path.Combine(Tmp, "doi-man.phantrang");
+            Lesson.Save(f, pages, 1920, 1080, "green");
+            var opened = Lesson.Load(f, 1024, 768);
+            var sc = new Stage(); sc.RefH = 1080; sc.Resize(1920, 1080);
+            sc.LoadPages(pages, "green");
+            sc.RefH = 768; sc.Resize(1024, 768, true);
+            var live = sc.Book.Pages[0].Marks;
+            for (int i = 0; i < live.Count; i++) Near(opened[0].Marks[i].Bounds.X, live[i].Bounds.X, 1.5, "Bounds.X #" + i);
+            Near(((StampMark)opened[0].Marks[3]).Center.X, ((StampMark)live[3]).Center.X, 0.5, "dấu x");
+            Near(((PictureMark)opened[0].Marks[4]).Rect.Y, ((PictureMark)live[4]).Rect.Y, 0.5, "ảnh y");
+        });
+        Run("đổi cỡ thường (khung Thử): không co dãn trang", () =>
+        {
+            var sc = new Stage(); sc.Resize(800, 450); sc.SetBoard("green");
+            sc.AddStamp("sao", new PointF(100, 100));
+            sc.Resize(400, 225);
+            Near(100, ((StampMark)sc.Current.Marks[0]).Center.X, 1e-3, "giữ nguyên");
+        });
+
         Run("chữ có ký hiệu toán được vẽ (phông dự phòng), không bỏ trống", () =>
         {
             float w1, w2;

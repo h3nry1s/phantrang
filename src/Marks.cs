@@ -27,11 +27,20 @@ namespace PhanTrang
         public abstract bool Hit(PointF p, float r);
         /// <summary>True while the mark still changes by itself (a stamp popping in).</summary>
         public virtual bool Animating(double now) { return false; }
+        /// <summary>
+        /// Scales the mark about (0, 0) by k, then moves it by shift: every point p becomes p * k + shift, and line
+        /// widths and sizes are multiplied by k. Bounds are worked out again. Used when the board moves to a screen
+        /// of another size, so the page keeps its look (the same mapping as opening a lesson there).
+        /// </summary>
+        public abstract void Rescale(float k, PointF shift);
     }
 
     /// <summary>Small geometry and pen helpers shared by the marks.</summary>
     static class Geo
     {
+        /// <summary>p * k + shift (see <see cref="Mark.Rescale"/>).</summary>
+        public static PointF Map(PointF p, float k, PointF shift) { return new PointF(p.X * k + shift.X, p.Y * k + shift.Y); }
+
         public static Color WithAlpha(Color c, float k)
         {
             int a = (int)(c.A * k);
@@ -110,6 +119,15 @@ namespace PhanTrang
 
         public void AddRange(IEnumerable<PointF> pts) { foreach (var p in pts) Add(p); }
 
+        public override void Rescale(float k, PointF shift)
+        {
+            var old = Pts.ToArray();
+            Pts.Clear();
+            Width *= k;
+            foreach (var p in old) Add(Geo.Map(p, k, shift));
+            if (old.Length == 0) Bounds = RectangleF.Empty;
+        }
+
         GraphicsPath Shape()
         {
             if (shape != null) return shape;
@@ -148,6 +166,13 @@ namespace PhanTrang
         {
             P1 = p;
             Bounds = Geo.Box(new[] { P0, P1 }, Width + HeadLength + 6);
+        }
+
+        public override void Rescale(float k, PointF shift)
+        {
+            Width *= k;
+            P0 = Geo.Map(P0, k, shift);
+            SetEnd(Geo.Map(P1, k, shift));
         }
 
         /// <summary>Points along the visible outline, for hit testing.</summary>
@@ -268,6 +293,13 @@ namespace PhanTrang
         }
 
         public override bool Hit(PointF p, float r) { return RectangleF.Inflate(Bounds, r, r).Contains(p); }
+
+        public override void Rescale(float k, PointF shift)
+        {
+            Px *= k;
+            Pos = Geo.Map(Pos, k, shift);
+            Layout();
+        }
     }
 
     /// <summary>
@@ -348,6 +380,13 @@ namespace PhanTrang
         }
 
         public override bool Animating(double now) { return now - Start < PopTime + 0.05; }
+
+        public override void Rescale(float k, PointF shift)
+        {
+            Size *= k;
+            Center = Geo.Map(Center, k, shift);
+            Layout();
+        }
 
         /// <summary>Starts a little big and settles: an ease-out overshoot over PopTime.</summary>
         float PopScale(double now)

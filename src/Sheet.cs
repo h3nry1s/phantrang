@@ -100,6 +100,29 @@ namespace PhanTrang
             return false;
         }
 
+        /// <summary>
+        /// Scales every mark (and the caret) by k and moves it by shift, see <see cref="Mark.Rescale"/>. The undo
+        /// history is dropped: its edits hold positions in the old size and would put things back in the wrong place.
+        /// </summary>
+        public void Rescale(float k, PointF shift)
+        {
+            foreach (var m in Marks) m.Rescale(k, shift);
+            if (Caret.HasValue) Caret = Geo.Map(Caret.Value, k, shift);
+            history.Clear();
+            cursor = 0;
+        }
+
+        /// <summary>
+        /// The scale and shift that carry a page drawn on an oldW x oldH screen onto a newW x newH one: sizes follow the
+        /// height and a different width is split evenly left and right, as when a lesson is opened (Lesson.Parse).
+        /// </summary>
+        public static float RefitScale(int oldW, int oldH, int newW, int newH, out PointF shift)
+        {
+            float k = (float)newH / Math.Max(1, oldH);
+            shift = new PointF((newW - oldW * k) / 2, 0);
+            return k;
+        }
+
         public void Clear()
         {
             Marks.Clear();

@@ -178,6 +178,14 @@ namespace PhanTrang
             return true;
         }
 
+        /// <summary>Carries every board page from an oldW x oldH screen onto a newW x newH one (see <see cref="Sheet.RefitScale"/>).</summary>
+        public void Refit(int oldW, int oldH, int newW, int newH)
+        {
+            PointF shift;
+            float k = Sheet.RefitScale(oldW, oldH, newW, newH, out shift);
+            foreach (var p in pages) p.Rescale(k, shift);
+        }
+
         public void Load(IList<Sheet> sheets, string fallbackBoard)
         {
             pages.Clear();
@@ -428,10 +436,15 @@ namespace PhanTrang
 
         // ---- size & state ----
 
-        public void Resize(int w, int h)
+        /// <summary>
+        /// New canvas size. The screen sheet is always wiped (the slide behind it changed). keepPages: the board pages
+        /// are scaled to the new size too (the board moved to a monitor with another resolution); their undo history is dropped.
+        /// </summary>
+        public void Resize(int w, int h, bool keepPages = false)
         {
             w = Math.Max(1, w); h = Math.Max(1, h);
             if (w == W && h == H) return;
+            if (keepPages && W > 1 && H > 1) { Settle(); Book.Refit(W, H, w, h); }
             W = w; H = h;
             ClearScreen();
             Reset();
@@ -825,7 +838,7 @@ namespace PhanTrang
                 buffer = new PixelBuffer(m.Width, m.Height);
             }
             Stage.RefH = m.Height;
-            Stage.Resize(m.Width, m.Height);
+            Stage.Resize(m.Width, m.Height, true);
             Stage.Reset();
             sendAll = true;
         }
