@@ -146,7 +146,7 @@ namespace PhanTrang
                     row("power", "Bật và tắt", "Nhấn " + toggle + ", bấm nút tròn ở góc dưới màn hình, hoặc bấm biểu tượng Phấn Trắng ở khay hệ thống rồi chọn “Bắt đầu dạy”. Muốn thoát hẳn, bấm biểu tượng ở khay hệ thống rồi chọn “Thoát Phấn Trắng”.");
                     row("exit", "Tắt nhanh bằng Esc", "Nét vẽ trên slide sẽ được xoá. Các trang bảng vẫn được giữ lại.");
                     row("type", "Thanh công cụ ở đáy màn hình", "Thanh Gọn có sẵn các nút: Chuột, Chỉ, Viết, Gõ chữ, Vẽ tay, Khăn lau, Màu, Hoàn tác, Bảng, Thêm, Thu gọn, Tắt. Nút có ⌄ mở thêm lựa chọn.");
-                    row("more", "Nút Thêm", "Chứa các nút ít dùng: Chấm bài, Hình, Ảnh (khi đang mở bảng), Lớp học, Làm lại, Xoá bảng. Bấm Thêm, một hàng nút mở ra phía trên.");
+                    row("more", "Nút Thêm", "Chứa các nút ít dùng: Chấm bài, Hình, Ảnh (khi đang mở bảng), Lớp học, Làm lại, Xoá bảng, Cập nhật (lấy bản mới từ Microsoft Store). Bấm Thêm, một hàng nút mở ra phía trên.");
                     row("collapse", "Dời và thu gọn thanh", "Giữ 6 chấm ở đầu thanh để kéo đi chỗ khác. Bấm Thu gọn khi cần nhìn trọn slide, bấm Mở rộng để hiện lại.");
                     row("gear", "Thanh Gọn hay Đầy đủ", "Vào Cài đặt › Chung › Thanh công cụ. Chọn Đầy đủ thì mọi nút nằm ngay trên thanh, không có nút Thêm.");
                     row("board", "Hai màn hình", "Kéo thanh công cụ sang màn hình kia: bảng vẽ đi theo thanh. Màn hình không có thanh dùng chuột bình thường.");
