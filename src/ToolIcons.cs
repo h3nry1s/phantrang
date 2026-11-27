@@ -221,6 +221,12 @@ namespace PhanTrang
                         using (var box = PhanTrang.Draw.Round(new RectangleF(r.Left + 3 * u, r.Top + 5 * u, 18 * u, 14 * u), 3.5f * u)) g.DrawPath(pen, box);
                         foreach (var x in new[] { 8f, 12f, 16f }) g.FillEllipse(brush, r.Left + x * u - 1.4f * u, cy - 1.4f * u, 2.8f * u, 2.8f * u);
                         break;
+                    case "update":
+                        // «Cập nhật»: an arrow down into a tray
+                        g.DrawLine(pen, P(12, 4), P(12, 15));
+                        g.DrawLines(pen, new[] { P(7, 10), P(12, 15), P(17, 10) });
+                        g.DrawLines(pen, new[] { P(5, 16), P(5, 20), P(19, 20), P(19, 16) });
+                        break;
                     case "collapse": g.DrawLines(pen, new[] { P(6, 9), P(12, 15), P(18, 9) }); break;
                     case "expand": g.DrawLines(pen, new[] { P(6, 15), P(12, 9), P(18, 15) }); break;
                     case "exit":

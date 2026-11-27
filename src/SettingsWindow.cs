@@ -407,6 +407,11 @@ namespace PhanTrang
                 catch (Exception ex) { Log.Write("mở thư góp ý: " + ex.Message); }
             };
             p.Add(mail);
+            const string check = "Kiểm tra bản mới trên Microsoft Store";
+            var update = new LinkLabel { Text = "Phiên bản " + VersionText + " · " + check, AutoSize = true, Font = Ui.Body(k), Margin = new Padding(Px(4), Px(2), 0, Px(6)), LinkColor = Theme.Green, ActiveLinkColor = Theme.Green, LinkBehavior = LinkBehavior.HoverUnderline, UseMnemonic = false };
+            update.LinkArea = new LinkArea(update.Text.Length - check.Length, check.Length);
+            update.LinkClicked += (s, e) => app.CheckForUpdate();   // the same as «Thêm» › Cập nhật; never throws
+            p.Add(update);
             p.Note("Phông chữ đi kèm (Be Vietnam Pro, Mali, Patrick Hand, Dancing Script, Charm) dùng giấy phép SIL Open Font License, xem thư mục assets\\fonts.");
             var folder = new LinkLabel { Text = "Mở thư mục cài đặt", AutoSize = true, Font = Ui.Body(k), Margin = new Padding(0, Px(8), 0, 0), LinkColor = Theme.Green, ActiveLinkColor = Theme.Green, LinkBehavior = LinkBehavior.HoverUnderline };
             folder.LinkClicked += (s, e) =>

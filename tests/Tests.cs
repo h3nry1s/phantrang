@@ -933,7 +933,7 @@ static class T
             Eq("tool:draw", BarLayout.Unwrap("tool:draw", out count), "nút thường"); Eq(null, count, "không đếm");
             Eq("more:color", BarLayout.Unwrap("more:color", out count), "⌄ Màu"); Eq(null, count, "không đếm");
             var keys = BarLayout.More(bar(true, "draw")).Where(b => !b.Divider).Select(b => { string k; BarLayout.Unwrap(b.Id, out k); return k; }).ToList();
-            Eq("more.grade more.shape more.image more.class more.redo more.clear", string.Join(" ", keys), "các khoá");
+            Eq("more.grade more.shape more.image more.class more.redo more.clear more.update", string.Join(" ", keys), "các khoá");
             string json = Usage.Payload("id", "1", "store", "10", keys.ToDictionary(k => k, k => 1));
             foreach (var k in keys) Check(json.Contains("\"" + k + "\":1"), k + " qua được bộ lọc khoá");
         });
@@ -989,6 +989,118 @@ static class T
             Check(Toolbar.NaturalWidth(BarLayout.More(s), true) <= room, "hàng «Thêm»");
             s.Full = true;
             Check(Toolbar.NaturalWidth(BarLayout.Bar(s), true) > w, "thanh gọn hẹp hơn thanh đầy đủ");
+        });
+
+        // ---------------- «Cập nhật»: the Microsoft Store ----------------
+
+        Console.WriteLine("\nCập nhật từ Microsoft Store");
+        Run("«Thêm» kết thúc bằng Cập nhật, trên bảng và ngoài bảng; bấm thì về nút update và đếm more.update", () =>
+        {
+            foreach (bool onBoard in new[] { true, false })
+            {
+                var row = BarLayout.More(bar(onBoard, "draw"));
+                var last = row.Last();
+                Eq("x:update", last.Id, "nút cuối");
+                Eq("Cập nhật", last.Label, "nhãn");
+                Eq("update", last.Icon, "icon");
+                Check(!last.Off && !last.OpensMenu, "bấm được, không mở hàng con");
+                Check(row[row.Count - 2].Divider, "có vạch ngăn trước Cập nhật");
+            }
+            Eq("Chấm bài Hình Ảnh Lớp học Làm lại Xoá bảng Cập nhật", string.Join(" ", BarLayout.More(bar(true, "draw")).Where(b => !b.Divider).Select(b => b.Label)), "hàng «Thêm» trên bảng");
+            Eq("Chấm bài Hình Lớp học Làm lại Xoá bảng Cập nhật", string.Join(" ", BarLayout.More(bar(false, "draw")).Where(b => !b.Divider).Select(b => b.Label)), "hàng «Thêm» ngoài bảng");
+            string count;
+            Eq("update", BarLayout.Unwrap("x:update", out count), "id thường"); Eq("more.update", count, "khoá");
+            Eq(12, counted(BarLayout.Bar(bar(true, "draw"))), "thanh chính vẫn 12 nút");
+        });
+        Run("cập nhật: khoá đếm update.* qua được bộ lọc", () =>
+        {
+            var keys = new[] { StoreUpdate.CountCheck, StoreUpdate.CountInstall, StoreUpdate.CountStore, "more.update" };
+            Eq("update.check update.install update.store", string.Join(" ", keys.Take(3)), "tên khoá");
+            string json = Usage.Payload("id", "1", "store", "10", keys.ToDictionary(k => k, k => 1));
+            foreach (var k in keys) Check(json.Contains("\"" + k + "\":1"), k + " qua được bộ lọc khoá");
+        });
+        Run("cập nhật: có gói Store mới hỏi Store trong app; trang dự phòng đúng mã sản phẩm", () =>
+        {
+            Check(StoreUpdate.AskStore(true), "có package identity: hỏi Store");
+            Check(!StoreUpdate.AskStore(false), "không đóng gói: mở trang Store");
+            Eq("9N4CWVRK45FF", StoreUpdate.ProductId, "mã sản phẩm");
+            Eq("ms-windows-store://pdp/?ProductId=9N4CWVRK45FF", StoreUpdate.Pages[0], "mở ứng dụng Store trước");
+            Eq("https://apps.microsoft.com/detail/9N4CWVRK45FF", StoreUpdate.Pages[1], "rồi trang web");
+            Eq(2, StoreUpdate.Pages.Length, "hai chỗ");
+        });
+        Func<FakeStore, FakeUpdateUi, List<string>, UpdateOutcome> runUpdate = (st, u, counts) => new StoreUpdate(st, u, counts.Add).RunAsync().Result;
+        Run("cập nhật: bản không đóng gói không đụng API Store, mở Store", () =>
+        {
+            var st = new FakeStore { Identity = false }; var u = new FakeUpdateUi(); var counts = new List<string>();
+            Eq(UpdateOutcome.OpenedStore, runUpdate(st, u, counts), "kết quả");
+            Eq(0, st.Asked + st.Installs, "không gọi API Store");
+            Eq(StoreUpdate.StoreAddress, string.Join(" ", u.Opened), "mở ứng dụng Store");
+            Eq("update.check update.store", string.Join(" ", counts), "đếm");
+            Eq(null, StoreUpdate.Message(UpdateOutcome.OpenedStore, "1.3.1"), "trang Store tự nói");
+        });
+        Run("cập nhật: bản thật chạy ngoài gói (như trong test) đi đường mở Store", () =>
+        {
+            var real = StoreUpdate.Real();
+            Check(!real.HasIdentity, "tiến trình test không có package identity");
+            var u = new FakeUpdateUi(); var counts = new List<string>();
+            Eq(UpdateOutcome.OpenedStore, new StoreUpdate(real, u, counts.Add).RunAsync().Result, "kết quả");
+            Eq(0, u.Statuses.Count, "không báo «đang kiểm tra»");
+        });
+        Run("cập nhật: không có ứng dụng Store thì mở trang web; không mở được gì thì báo lỗi", () =>
+        {
+            var u = new FakeUpdateUi { Fail = { StoreUpdate.StoreAddress } };
+            Eq(UpdateOutcome.OpenedStore, runUpdate(new FakeStore { Identity = false }, u, new List<string>()), "trang web");
+            Eq(StoreUpdate.WebAddress, u.Opened.Single(), "đã mở trang web");
+            u = new FakeUpdateUi { Fail = { StoreUpdate.StoreAddress, StoreUpdate.WebAddress }, Throws = true };
+            Eq(UpdateOutcome.NoStore, runUpdate(new FakeStore { Identity = false }, u, new List<string>()), "không mở được (ném lỗi)");
+            Check(StoreUpdate.Message(UpdateOutcome.NoStore, "1.3.1").Contains("Thư viện › Nhận bản cập nhật"), "lời báo lỗi chỉ đường");
+        });
+        Run("cập nhật: đã là bản mới nhất thì báo, không mở gì", () =>
+        {
+            var st = new FakeStore { Identity = true, Updates = 0 }; var u = new FakeUpdateUi(); var counts = new List<string>();
+            Eq(UpdateOutcome.Latest, runUpdate(st, u, counts), "kết quả");
+            Eq(StoreUpdate.Checking, u.Statuses.Single(), "báo đang kiểm tra");
+            Eq(0, u.Opened.Count + u.Asked + st.Installs, "không mở, không hỏi, không cài");
+            Eq("update.check", string.Join(" ", counts), "đếm");
+            Check(StoreUpdate.Message(UpdateOutcome.Latest, "1.3.1").Contains("1.3.1"), "lời báo có phiên bản");
+        });
+        Run("cập nhật: Store lỗi khi kiểm tra thì mở trang Store", () =>
+        {
+            var st = new FakeStore { Identity = true, CheckThrows = true }; var u = new FakeUpdateUi(); var counts = new List<string>();
+            Eq(UpdateOutcome.OpenedStore, runUpdate(st, u, counts), "kết quả");
+            Eq(StoreUpdate.StoreAddress, u.Opened.Single(), "mở Store");
+            Eq("update.check update.store", string.Join(" ", counts), "đếm");
+        });
+        Run("cập nhật: có bản mới, thầy cô không đồng ý thì không cài", () =>
+        {
+            var st = new FakeStore { Identity = true, Updates = 1 }; var u = new FakeUpdateUi { Yes = false };
+            Eq(UpdateOutcome.Declined, runUpdate(st, u, new List<string>()), "kết quả");
+            Eq(1, u.Asked, "đã hỏi"); Eq(0, st.Installs + u.Owners, "không cài, không mở cửa sổ chủ");
+            Eq(null, StoreUpdate.Message(UpdateOutcome.Declined, "1.3.1"), "không cần báo thêm");
+        });
+        Run("cập nhật: đồng ý thì Store tải và cài; bảng trả lại ngay khi bắt đầu tải", () =>
+        {
+            var st = new FakeStore { Identity = true, Updates = 2, Result = InstallResult.Completed }; var u = new FakeUpdateUi(); var counts = new List<string>();
+            Eq(UpdateOutcome.Installed, runUpdate(st, u, counts), "kết quả");
+            Eq(1, st.Installs, "cài một lần");
+            Eq(u.Handle, st.Owner, "hộp thoại Store có cửa sổ chủ");
+            Eq(0, u.OwnersAtStart, "bắt đầu tải: đã trả bảng cho thầy cô");
+            Eq(0, u.Owners, "cửa sổ chủ đã đóng");
+            Eq(StoreUpdate.Checking + " | " + StoreUpdate.Downloading, string.Join(" | ", u.Statuses), "báo kiểm tra rồi đang tải");
+            Check(StoreUpdate.Downloading.Contains("tự đóng") && StoreUpdate.Question.Contains("mở lại"), "nói trước việc app đóng và mở lại");
+            Eq("update.check update.install", string.Join(" ", counts), "đếm");
+            Check(StoreUpdate.Message(UpdateOutcome.Installed, "1.3.1").Contains("mở lại"), "báo mở lại");
+        });
+        Run("cập nhật: huỷ trong Store, Store báo lỗi, hoặc ném lỗi khi cài", () =>
+        {
+            var st = new FakeStore { Identity = true, Updates = 1, Result = InstallResult.Canceled }; var u = new FakeUpdateUi();
+            Eq(UpdateOutcome.Declined, runUpdate(st, u, new List<string>()), "huỷ");
+            Eq(0, u.Opened.Count, "huỷ: không mở Store");
+            st = new FakeStore { Identity = true, Updates = 1, Result = InstallResult.Failed }; u = new FakeUpdateUi();
+            Eq(UpdateOutcome.OpenedStore, runUpdate(st, u, new List<string>()), "Store báo lỗi: mở trang Store");
+            st = new FakeStore { Identity = true, Updates = 1, InstallThrows = true }; u = new FakeUpdateUi();
+            Eq(UpdateOutcome.OpenedStore, runUpdate(st, u, new List<string>()), "ném lỗi: mở trang Store");
+            Eq(0, u.Owners, "ném lỗi: cửa sổ chủ vẫn đóng, bảng dùng lại được");
         });
 
         // ---------------- zoom: the view (page → screen) ----------------
@@ -1374,5 +1486,48 @@ static class T
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
         return fail == 0 ? 0 : 1;
+    }
+}
+
+/// <summary>The Microsoft Store for the «Cập nhật» tests: answers at once, never really asks the Store.</summary>
+sealed class FakeStore : IStoreUpdater
+{
+    public bool Identity = true, CheckThrows, InstallThrows;
+    public int Updates, Asked, Installs;
+    public InstallResult Result = InstallResult.Completed;
+    public IntPtr Owner;
+    public bool HasIdentity { get { return Identity; } }
+    public System.Threading.Tasks.Task<int> CountUpdatesAsync()
+    {
+        Asked++;
+        if (CheckThrows) throw new InvalidOperationException("Store không trả lời");
+        return System.Threading.Tasks.Task.FromResult(Updates);
+    }
+    public System.Threading.Tasks.Task<InstallResult> InstallAsync(IntPtr owner, Action started)
+    {
+        Installs++; Owner = owner;
+        if (InstallThrows) throw new System.Runtime.InteropServices.COMException("Store lỗi", unchecked((int)0x80004005));
+        started();
+        return System.Threading.Tasks.Task.FromResult(Result);
+    }
+}
+
+/// <summary>What «Cập nhật» shows, recorded instead of shown.</summary>
+sealed class FakeUpdateUi : IUpdateUi
+{
+    public readonly List<string> Statuses = new List<string>(), Opened = new List<string>();
+    public readonly HashSet<string> Fail = new HashSet<string>();
+    public bool Yes = true, Throws;
+    public int Asked, Owners, OwnersAtStart = -1;
+    public readonly IntPtr Handle = new IntPtr(4242);
+    public void Status(string text) { Statuses.Add(text); if (text == StoreUpdate.Downloading) OwnersAtStart = Owners; }
+    public bool Confirm(string text) { Asked++; return Yes; }
+    public IntPtr BeginOwner() { Owners++; return Handle; }
+    public void EndOwner() { if (Owners > 0) Owners--; }
+    public bool Open(string address)
+    {
+        if (Fail.Contains(address)) { if (Throws) throw new System.ComponentModel.Win32Exception(2); return false; }
+        Opened.Add(address);
+        return true;
     }
 }

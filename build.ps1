@@ -53,10 +53,23 @@ foreach ($p in $pngs) { $w.Write($p) }
 $w.Close()
 [System.IO.File]::WriteAllBytes((Join-Path $root 'build\logo-256.png'), $pngs[0])
 
+# «Cập nhật» asks the Microsoft Store itself (Windows.Services.Store): Windows' own API descriptions (WinMetadata\*.winmd,
+# in every Windows 10/11) and the .NET Framework's bridge to them. Written to build\winrt.rsp so tests\run-tests.ps1 uses the same.
+$fw = Split-Path $csc
+$winmd = Join-Path $env:WINDIR 'System32\WinMetadata'
+if (-not (Test-Path (Join-Path $winmd 'Windows.Services.winmd'))) { $winmd = Join-Path $env:WINDIR 'Sysnative\WinMetadata' }   # 32-bit PowerShell on 64-bit Windows
+# (src\StoreUpdate.cs awaits the Store by hand, so System.Runtime.WindowsRuntime.dll, bound to the SDK's single Windows.winmd, is not needed.)
+$need = @((Join-Path $winmd 'Windows.Services.winmd'), (Join-Path $winmd 'Windows.Foundation.winmd'), (Join-Path $fw 'System.Runtime.dll'))
+$missing = @($need | Where-Object { -not (Test-Path $_) })
+if ($missing.Count -gt 0) { throw ("Thiếu tệp để dựng nút Cập nhật (cần Windows 10/11 và .NET Framework 4.5 trở lên): " + ($missing -join ', ')) }
+$rsp = Join-Path $root 'build\winrt.rsp'
+$refs = @(Get-ChildItem $winmd -Filter *.winmd | ForEach-Object { '/r:"' + $_.FullName + '"' }) + @('/r:"' + (Join-Path $fw 'System.Runtime.dll') + '"')
+[System.IO.File]::WriteAllLines($rsp, $refs)
+
 $sources = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object { $_.FullName }
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /unsafe /platform:anycpu "/out:$dist\PhanTrang.exe" "/win32icon:$ico" `
     "/win32manifest:$root\src\app.manifest" `
-    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.dll /r:System.Xml.Linq.dll $sources
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.dll /r:System.Xml.Linq.dll "@$rsp" $sources
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 
 $fonts = Join-Path $dist 'assets\fonts'

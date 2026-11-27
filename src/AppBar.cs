@@ -158,7 +158,7 @@ namespace PhanTrang
             return row;
         }
 
-        /// <summary>The «Thêm» row: Chấm bài · Hình ▸ · Ảnh ▸ (on the board) · Lớp học ▸ · Làm lại · Xoá bảng.</summary>
+        /// <summary>The «Thêm» row: Chấm bài · Hình ▸ · Ảnh ▸ (on the board) · Lớp học ▸ · Làm lại · Xoá bảng · Cập nhật.</summary>
         public static List<ToolButton> More(BarState s)
         {
             string tool = s.Tool;
@@ -174,6 +174,8 @@ namespace PhanTrang
             row.Add(ToolButton.Line());
             row.Add(new ToolButton { Id = FromMore + "redo", Icon = "redo", Label = "Làm lại", Off = !s.CanRedo, Width = 76, Tip = "Làm lại · Ctrl+Y" });
             row.Add(new ToolButton { Id = FromMore + "clear", Icon = "clear", Label = "Xoá bảng", Off = !s.HasInk, Width = 80, Tip = "Xoá hết nét (Hoàn tác để lấy lại)" + s.ClearKey });
+            row.Add(ToolButton.Line());
+            row.Add(new ToolButton { Id = FromMore + "update", Icon = "update", Label = "Cập nhật", Width = 80, Tip = "Kiểm tra và cài bản mới của Phấn Trắng từ Microsoft Store" });
             return row;
         }
 
@@ -425,6 +427,7 @@ namespace PhanTrang
                 case "collapse": collapsed = true; CloseTyping(); Refresh(); break;
                 case "expand": collapsed = false; if (Settings.Tool == "type") OpenTyping(); Refresh(); break;
                 case "exit": TurnOff(); break;
+                case "update": toolbar.CloseChoices(); CheckForUpdate(); break;
             }
         }
 
