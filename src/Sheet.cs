@@ -26,6 +26,8 @@ namespace PhanTrang
         sealed class Edit
         {
             public Func<bool> Back, Again;
+            /// <summary>The mark this step added, if it is a plain "added" step.</summary>
+            public Mark Added;
         }
 
         readonly List<Edit> history = new List<Edit>();
@@ -60,7 +62,7 @@ namespace PhanTrang
         {
             Marks.Add(m);
             var one = new[] { m };
-            Push(new Edit { Back = () => Take(one), Again = () => Put(one) });
+            Push(new Edit { Back = () => Take(one), Again = () => Put(one), Added = m });
         }
 
         /// <summary>Removes the given marks (those still on the sheet) as one undoable step.</summary>
@@ -80,6 +82,20 @@ namespace PhanTrang
                 Back = () => { if (!Marks.Contains(m)) return false; undo(); return true; },
                 Again = () => { if (!Marks.Contains(m)) return false; redo(); return true; },
             });
+        }
+
+        /// <summary>
+        /// Takes back a mark just added as if it had never been: off the sheet, and its "added" step out of the undo
+        /// history when it is the latest one (a dot left by the first finger of a pinch).
+        /// </summary>
+        public void Forget(Mark m)
+        {
+            if (!Marks.Remove(m)) return;
+            if (cursor > 0 && cursor == history.Count && ReferenceEquals(history[cursor - 1].Added, m))
+            {
+                history.RemoveAt(cursor - 1);
+                cursor--;
+            }
         }
 
         /// <summary>Takes a mark off without a history entry (the eraser lifts marks while it is still moving).</summary>

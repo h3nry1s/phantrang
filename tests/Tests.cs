@@ -1298,6 +1298,170 @@ static class T
             zs.In(new PointF(320, 180)); zs.Pan(-30, -20); sc.EndAll();
             Eq(0, sc.Current.Marks.Count, "thả tay kéo: không có nét nào");
         });
+
+        // ---------------- zoom: two fingers on a touch screen ----------------
+        Console.WriteLine("\nZoom bảng: chụm hai ngón");
+        Run("chụm ngón: zoom liên tục, điểm giữa hai ngón đứng yên, kẹp 100–400%, không bị chặn khi đang giữ chuột", () =>
+        {
+            var v = new View(); v.SetSize(1280, 720);
+            int before = 0;
+            var z = new ZoomControl(() => v) { Busy = () => true, BeforeChange = () => before++ };
+            var at = new PointF(400, 300);
+            Check(!z.Pinch(1, at), "hệ số 1: không đổi");
+            Eq(0, before, "không đổi thì không kết thúc nét");
+            var page = v.ToPage(at);
+            Check(z.Pinch(1.37f, at), "giãn ×1,37 (đang giữ ngón thứ nhất vẫn zoom)");
+            Near(1.37, v.Zoom, 1e-5, "zoom liên tục, không theo nấc");
+            Near(page.X, v.ToPage(at).X, 1e-3, "điểm giữa đứng yên (x)"); Near(page.Y, v.ToPage(at).Y, 1e-3, "(y)");
+            Eq(1, before, "kết thúc nét dở trước khi đổi");
+            Check(z.Pinch(0.9f, at), "chụm lại một chút");
+            Near(1.37 * 0.9, v.Zoom, 1e-5, "×0,9");
+            Near(page.X, v.ToPage(at).X, 1e-3, "vẫn đứng yên");
+            z.Pinch(100, at); Eq(View.MaxZoom, v.Zoom, "kẹp 400%");
+            Check(!z.Pinch(2, at), "đã 400%: không đổi");
+            z.Pinch(0.001f, at); Eq(View.MinZoom, v.Zoom, "kẹp 100%");
+            Check(v.IsIdentity, "về 100% thì không dịch");
+            Check(!z.Pinch(float.NaN, at) && !z.Pinch(0, at) && !z.Pinch(-2, at) && !z.Pinch(float.PositiveInfinity, at), "hệ số hỏng: không đổi");
+            // fingers moving while spreading: the page point that was between them follows them
+            var from = new PointF(600, 400);
+            var p0 = v.ToPage(from);
+            Check(z.Pinch(2, new PointF(650, 380), 50, -20), "giãn và dời");
+            Near(2, v.Zoom, 1e-5, "×2");
+            Near(p0.X, v.ToPage(new PointF(650, 380)).X, 1e-3, "điểm cũ theo ngón (x)"); Near(p0.Y, v.ToPage(new PointF(650, 380)).Y, 1e-3, "(y)");
+            Check(z.Pinch(1, at, -30, 0), "chỉ dời hai ngón");
+            Check(new ZoomControl(() => null).Pinch(2, at) == false, "không có trang: không gì");
+        });
+        Run("chụm ngón: PinchTracker giãn 100→200 = ×2, chụm = ×0,5, vùng chết, dời, không cộng dồn, chuỗi lộn", () =>
+        {
+            Func<TouchKind, bool, bool, int, int, int, TouchGesture> g = (k, first, last, d, x, y) =>
+                new TouchGesture { Kind = k, First = first, Last = last, Distance = d, At = new POINT(x, y) };
+            var t = new PinchTracker();
+            Check(!t.Feed(g(TouchKind.Begin, false, false, 0, 500, 500)).Began, "GID_BEGIN (một ngón chạm) chưa phải chụm");
+            Check(!t.Active, "chưa chụm");
+            var s = t.Feed(g(TouchKind.Zoom, true, false, 100, 500, 500));
+            Check(s.Began && !s.Changed && t.Active, "bắt đầu zoom: chỉ ghi điểm xuất phát");
+            double total = 1;
+            foreach (var d in new[] { 103, 150, 180, 200 }) { s = t.Feed(g(TouchKind.Zoom, false, false, d, 500, 500)); total *= s.Scale; Check(!s.Began, "không bắt đầu lại"); }
+            Near(2, total, 1e-5, "giãn 100→200 = ×2");
+            Eq(0f, s.Dx, "điểm giữa không dời");
+            s = t.Feed(g(TouchKind.Zoom, false, true, 200, 500, 500));
+            Check(!s.Changed && !s.Ended, "GF_END của zoom: chưa nhấc ngón");
+            s = t.Feed(g(TouchKind.End, false, false, 0, 500, 500));
+            Check(s.Ended && !t.Active, "GID_END: hết chụm");
+            // pinching in
+            t.Feed(g(TouchKind.Zoom, true, false, 400, 300, 300)); total = 1;
+            foreach (var d in new[] { 300, 200 }) total *= t.Feed(g(TouchKind.Zoom, false, false, d, 300, 300)).Scale;
+            Near(0.5, total, 1e-5, "chụm 400→200 = ×0,5");
+            t.Feed(g(TouchKind.End, false, false, 0, 0, 0));
+            // the dead zone: a shaking hand changes nothing
+            t.Feed(g(TouchKind.Zoom, true, false, 300, 300, 300));
+            foreach (var d in new[] { 305, 296, 308 }) Check(!t.Feed(g(TouchKind.Zoom, false, false, d, 302, 298)).Changed, "tay run " + d);
+            t.Feed(g(TouchKind.End, false, false, 0, 0, 0));
+            // two fingers moving
+            t.Feed(g(TouchKind.Pan, true, false, 120, 500, 500));
+            Check(!t.Feed(g(TouchKind.Pan, false, false, 120, 503, 502)).Changed, "dời 3 px: trong vùng chết");
+            s = t.Feed(g(TouchKind.Pan, false, false, 300, 540, 470));
+            Check(s.Changed && s.Scale == 1, "dời hai ngón không zoom (dù khoảng cách đổi)");
+            Eq(40f, s.Dx, "dx tính từ chỗ bắt đầu"); Eq(-30f, s.Dy, "dy");
+            s = t.Feed(g(TouchKind.Pan, false, false, 120, 550, 470));
+            Eq(10f, s.Dx, "tiếp theo: chỉ phần mới"); Eq(0f, s.Dy, "dy 0");
+            t.Feed(g(TouchKind.End, false, false, 0, 0, 0));
+            // End then a new Begin: nothing carries over
+            t.Feed(g(TouchKind.Zoom, true, false, 100, 0, 0)); t.Feed(g(TouchKind.Zoom, false, false, 200, 0, 0)); t.Feed(g(TouchKind.End, false, false, 0, 0, 0));
+            s = t.Feed(g(TouchKind.Zoom, true, false, 400, 0, 0));
+            Check(!s.Changed && s.Began, "lượt mới bắt đầu từ đầu");
+            Eq(1f, t.Feed(g(TouchKind.Zoom, false, false, 402, 0, 0)).Scale, "không cộng dồn lượt trước");
+            // within one pinch, a move after a zoom starts from its own first message
+            t.Feed(g(TouchKind.Zoom, false, true, 402, 0, 0));
+            s = t.Feed(g(TouchKind.Pan, true, false, 402, 900, 900));
+            Check(!s.Changed && !s.Began, "chuyển sang dời: không nhảy");
+            t.Reset();
+            // out of order: a zoom without its first message, an end without a pinch
+            var u = new PinchTracker();
+            Check(!u.Feed(g(TouchKind.End, false, false, 0, 0, 0)).Ended, "GID_END lẻ: không gì");
+            Check(!u.Feed(g(TouchKind.Zoom, false, false, 250, 10, 10)).Changed, "zoom thiếu GF_BEGIN: chỉ lấy làm mốc");
+            Check(!u.Feed(g(TouchKind.Zoom, false, false, 0, 10, 10)).Changed, "khoảng cách 0: không chia cho 0");
+            Check(!u.Feed(g(TouchKind.Other, true, false, 999, 10, 10)).Changed, "cử chỉ khác (xoay): bỏ qua");
+        });
+        Run("chụm ngón: nét vừa chạm (mới, ngắn) bị bỏ khi ngón thứ hai xuống, không vào hoàn tác; nét dài/cũ giữ", () =>
+        {
+            Check(TouchRules.DropFresh(0, 0), "vừa chạm, chưa đi");
+            Check(TouchRules.DropFresh(0.29, 23.9f), "ngay dưới ngưỡng");
+            Check(!TouchRules.DropFresh(TouchRules.FreshSeconds, 0), "0,3 s: giữ");
+            Check(!TouchRules.DropFresh(0.1, TouchRules.FreshLengthPx), "24 px: giữ");
+            Check(!TouchRules.DropFresh(-1, 0), "đồng hồ lùi: giữ");
+            var sc = new Stage(); sc.RefH = 360; sc.Resize(640, 360); sc.SetBoard("green");
+            sc.BeginStroke(new PointF(50, 50), false); sc.ExtendStroke(new PointF(150, 50)); sc.EndAll();   // an earlier line
+            sc.BeginStroke(new PointF(100, 100), false); sc.ExtendStroke(new PointF(104, 101));
+            Check(sc.DropFreshStroke(Clock.Now + 0.05), "nét 4 px, 0,05 s: bỏ");
+            Eq(1, sc.Current.Marks.Count, "chỉ còn nét trước");
+            Check(!sc.IsDrawing, "không còn nét dở");
+            Check(sc.CanUndo, "nét trước vẫn hoàn tác được"); sc.Undo(); Eq(0, sc.Current.Marks.Count, "hoàn tác một lần: xoá nét trước (không phải nét đã bỏ)");
+            sc.Redo(); Eq(1, sc.Current.Marks.Count, "làm lại"); Check(!sc.CanRedo, "không có nét đã bỏ để làm lại");
+            sc.BeginStroke(new PointF(100, 100), false); sc.ExtendStroke(new PointF(200, 100));
+            Check(!sc.DropFreshStroke(Clock.Now + 0.05), "nét dài 100 px: giữ"); sc.EndAll();
+            sc.BeginStroke(new PointF(300, 300), false);
+            Check(!sc.DropFreshStroke(Clock.Now + 1), "nét đã vẽ 1 s: giữ"); sc.EndAll();
+            Eq(3, sc.Current.Marks.Count, "hai nét được giữ");
+            Check(!sc.DropFreshStroke(Clock.Now), "không có nét dở: không gì");
+            // zoomed in, the length that counts is on the screen
+            sc.View.ZoomAt(new PointF(320, 180), 4);
+            sc.BeginStroke(new PointF(100, 100), false); sc.ExtendStroke(new PointF(107, 100));
+            Check(!sc.DropFreshStroke(Clock.Now + 0.05), "7 px trên trang = 28 px trên màn hình ở 400%: giữ");
+            sc.EndAll();
+            // a vanishing line (never in undo) goes too
+            sc.BeginStroke(new PointF(10, 10), false, true);
+            int n = sc.Current.Marks.Count;
+            Check(sc.DropFreshStroke(Clock.Now), "nét tự mờ vừa chạm: bỏ"); Eq(n - 1, sc.Current.Marks.Count, "đã gỡ");
+        });
+        Run("chụm ngón: lớp vẽ nhận chạm chỉ khi (bảng hoặc đứng hình) ∧ không Chuột ∧ không bypass (bảng chân lý)", () =>
+        {
+            for (int i = 0; i < 32; i++)
+            {
+                bool on = (i & 1) != 0, opaque = (i & 2) != 0, mouse = (i & 4) != 0, bypass = (i & 8) != 0, hole = (i & 16) != 0;
+                Eq(on && opaque && !mouse && !bypass && !hole, TouchRules.TakesTouch(on, opaque, mouse, bypass, hole),
+                    "bật=" + on + " đục=" + opaque + " chuột=" + mouse + " bypass=" + bypass + " lỗ=" + hole);
+            }
+            var sc = new Stage(); sc.RefH = 360; sc.Resize(640, 360);
+            Check(!sc.Book.Zoomable, "màn hình thật (trong suốt): không nhận chạm");
+            sc.SetBoard("green"); Check(sc.Book.Zoomable, "trang bảng: đục");
+            sc.SetBoard("none"); sc.Freeze(new Bitmap(640, 360)); Check(sc.Book.Zoomable, "đứng hình: đục");
+            sc.Unfreeze();
+            const int ex = 0x80000 | 0x8 | 0x80 | 0x8000000 | 0x20;
+            Eq(ex & ~0x20, TouchRules.ClickThrough(ex, false), "bỏ WS_EX_TRANSPARENT, giữ phần còn lại");
+            Eq(ex, TouchRules.ClickThrough(ex & ~0x20, true), "trả lại WS_EX_TRANSPARENT");
+            Check(TouchRules.MultiTouch(0xC1) && !TouchRules.MultiTouch(0x80) && !TouchRules.MultiTouch(0x40) && !TouchRules.MultiTouch(0), "SM_DIGITIZER: đa điểm và sẵn sàng");
+        });
+        Run("chụm ngón: cửa sổ lớp vẽ thật bật/tắt WS_EX_TRANSPARENT; GESTUREINFO đúng cỡ; giải mã WM_GESTURE", () =>
+        {
+            var layer = new ScreenLayer();
+            Check((layer.ExStyle & 0x20) != 0, "mặc định xuyên suốt");
+            Check((layer.ExStyle & 0x80000) != 0, "vẫn là cửa sổ layered");
+            layer.TakeTouch(true);
+            Check(layer.TakesTouch && (layer.ExStyle & 0x20) == 0, "nhận chạm: bỏ WS_EX_TRANSPARENT");
+            Check((layer.ExStyle & 0x80000) != 0 && (layer.ExStyle & 0x8000000) != 0, "giữ layered, không lấy focus");
+            layer.TakeTouch(false);
+            Check(!layer.TakesTouch && (layer.ExStyle & 0x20) != 0, "tắt bảng/tắt app: trả lại WS_EX_TRANSPARENT");
+            Eq(IntPtr.Size == 8 ? 56 : 48, System.Runtime.InteropServices.Marshal.SizeOf(typeof(GESTUREINFO)), "cỡ GESTUREINFO");
+            Eq(12, System.Runtime.InteropServices.Marshal.SizeOf(typeof(GESTURECONFIG)), "cỡ GESTURECONFIG");
+            Eq(0x119, Win32.Wm.Gesture, "WM_GESTURE"); Eq(0x11A, Win32.Wm.GestureNotify, "WM_GESTURENOTIFY");
+            var info = new GESTUREINFO { dwID = 3, dwFlags = 1, ullArguments = 0x0000000700000123UL, ptsLocation = new POINTS { X = -1500, Y = 200 } };
+            var d = TouchGesture.From(info);
+            Check(d.Kind == TouchKind.Zoom && d.First && !d.Last, "GID_ZOOM + GF_BEGIN");
+            Eq(0x123, d.Distance, "khoảng cách: 32 bit thấp");
+            Eq(-1500, d.At.X, "toạ độ âm (màn hình bên trái)"); Eq(200, d.At.Y, "y");
+            info.dwID = 4; info.dwFlags = 4; d = TouchGesture.From(info);
+            Check(d.Kind == TouchKind.Pan && d.Last && !d.First, "GID_PAN + GF_END");
+            info.dwID = 2; Eq(TouchKind.End, TouchGesture.From(info).Kind, "GID_END");
+            info.dwID = 1; Eq(TouchKind.Begin, TouchGesture.From(info).Kind, "GID_BEGIN");
+            info.dwID = 5; Eq(TouchKind.Other, TouchGesture.From(info).Kind, "xoay: khác");
+            var cfg = TouchRules.Config();
+            var pan = cfg.First(c => c.dwID == 4);
+            Check(pan.dwWant == 1 && (pan.dwBlock & 6) == 6 && (pan.dwBlock & 0x10) != 0, "dời: chỉ hai ngón, không quán tính");
+            Check(cfg.First(c => c.dwID == 3).dwWant == 1, "zoom bật");
+            Check(cfg.Where(c => c.dwID == 5 || c.dwID == 6 || c.dwID == 7).All(c => c.dwWant == 0 && c.dwBlock == 1), "xoay, chạm hai ngón, nhấn-chạm: tắt");
+            Check(System.Text.RegularExpressions.Regex.IsMatch("zoom.pinch", @"^[a-z0-9][a-z0-9.\-]{0,39}$"), "khoá đếm hợp lệ");
+        });
         Run("đổi zoom khi đang giữ chuột vẽ: bỏ qua; nét dở được kết thúc trước khi đổi", () =>
         {
             var sc = new Stage(); sc.RefH = 360; sc.Resize(640, 360); sc.SetBoard("green");

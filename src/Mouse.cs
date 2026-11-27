@@ -325,6 +325,29 @@ namespace PhanTrang
         }
 
         /// <summary>
+        /// Two fingers on a touch screen: the page zooms by 'factor' (continuously, not by notches) and moves by
+        /// (dx, dy) screen pixels, so the page point that was between the fingers is now under 'at', where they are. Kept within 100–400 %. Unlike the wheel it is not held back by <see cref="Busy"/>: the first
+        /// finger is still "pressed" while the two fingers zoom. True when the view changed.
+        /// </summary>
+        public bool Pinch(float factor, PointF at, float dx = 0, float dy = 0)
+        {
+            var v = V;
+            if (v == null) return false;
+            if (!(factor > 0) || float.IsInfinity(factor)) factor = 1;
+            if (float.IsNaN(dx) || float.IsInfinity(dx)) dx = 0;
+            if (float.IsNaN(dy) || float.IsInfinity(dy)) dy = 0;
+            float want = Math.Max(View.MinZoom, Math.Min(View.MaxZoom, v.Zoom * factor));
+            bool zooms = Math.Abs(want - v.Zoom) > 1e-5f;
+            if (!zooms && dx == 0 && dy == 0) return false;
+            int before = v.Version;
+            if (BeforeChange != null) BeforeChange();
+            // zoom around where the fingers were, then follow them to where they are (so a pinch from 100 % can move too)
+            if (zooms) v.ZoomAt(new PointF(at.X - dx, at.Y - dy), want / v.Zoom);
+            if (dx != 0 || dy != 0) v.PanBy(dx, dy);
+            return v.Version != before;
+        }
+
+        /// <summary>
         /// Called with the page being shown (null when none can be zoomed). Another page, a new lesson, the board
         /// switched off: back to 100 % (the zoom belongs to this look at this page and is never saved). True when it reset.
         /// </summary>
@@ -338,6 +361,161 @@ namespace PhanTrang
             if (BeforeChange != null) BeforeChange();
             v.Reset();
             return true;
+        }
+    }
+
+    public enum TouchKind { Other, Begin, Zoom, Pan, End }
+
+    /// <summary>One WM_GESTURE message, decoded: the gesture, whether it starts (First) or ends (Last) a zoom or a
+    /// two-finger move, the distance between the fingers and the point between them (desktop pixels).</summary>
+    public struct TouchGesture
+    {
+        public TouchKind Kind;
+        public bool First, Last;
+        public int Distance;
+        public POINT At;
+
+        /// <summary>Reads what GetGestureInfo filled in (kept apart from the call, so the self-tests can feed made-up ones).</summary>
+        public static TouchGesture From(GESTUREINFO gi)
+        {
+            var kind = gi.dwID == Win32.Gid.Begin ? TouchKind.Begin : gi.dwID == Win32.Gid.End ? TouchKind.End
+                     : gi.dwID == Win32.Gid.Zoom ? TouchKind.Zoom : gi.dwID == Win32.Gid.Pan ? TouchKind.Pan : TouchKind.Other;
+            return new TouchGesture
+            {
+                Kind = kind,
+                First = (gi.dwFlags & Win32.Gid.FlagBegin) != 0,
+                Last = (gi.dwFlags & Win32.Gid.FlagEnd) != 0,
+                Distance = (int)Math.Min(int.MaxValue, gi.ullArguments & 0xFFFFFFFFUL),
+                At = new POINT(gi.ptsLocation.X, gi.ptsLocation.Y),
+            };
+        }
+    }
+
+    /// <summary>What a run of two-finger gestures asks of the page: zoom by Scale and move by (Dx, Dy) screen pixels, the fingers now at At.</summary>
+    public struct PinchStep
+    {
+        public bool Began, Ended, Changed;
+        public float Scale, Dx, Dy;
+        public POINT At;
+    }
+
+    /// <summary>
+    /// Turns the stream of WM_GESTURE messages into zoom and move steps, as plain arithmetic (no window), so it can be
+    /// tested without a touch screen. A pinch starts with the first zoom or two-finger move and lasts until the
+    /// fingers are lifted (GID_END). Each zoom or move starts from its own first message, so nothing adds up across
+    /// them. A small dead zone keeps a shaking hand from zooming or moving the page.
+    /// </summary>
+    public sealed class PinchTracker
+    {
+        /// <summary>The fingers must spread or close by this many pixels, and this share of their distance, before the page zooms.</summary>
+        public const float DeadPx = 6, DeadShare = 0.03f;
+        /// <summary>The point between the fingers must move this far before the page moves.</summary>
+        public const float DeadMovePx = 6;
+
+        bool active, has, zoomLive, moveLive;
+        float startDist, refDist;
+        PointF startAt, refAt;
+
+        /// <summary>True from the first zoom or two-finger move until the fingers are lifted.</summary>
+        public bool Active { get { return active; } }
+
+        public void Reset() { active = has = zoomLive = moveLive = false; }
+
+        public PinchStep Feed(TouchGesture g)
+        {
+            var s = new PinchStep { Scale = 1, At = g.At };
+            if (g.Kind == TouchKind.End)
+            {
+                s.Ended = active;
+                Reset();
+                return s;
+            }
+            if (g.Kind != TouchKind.Zoom && g.Kind != TouchKind.Pan) return s;
+            if (!active) { active = true; s.Began = true; }
+            var at = new PointF(g.At.X, g.At.Y);
+            if (g.First || !has)
+            {
+                // the first message of a zoom or a move (or the first one seen at all) only sets where it starts from
+                has = true;
+                zoomLive = moveLive = false;
+                startDist = refDist = g.Distance;
+                startAt = refAt = at;
+                if (g.Last) has = false;
+                return s;
+            }
+            float dist = g.Distance;
+            if (g.Kind == TouchKind.Zoom && !zoomLive && startDist > 0 && Math.Abs(dist - startDist) > Math.Max(DeadPx, DeadShare * startDist)) zoomLive = true;
+            if (!moveLive && Hypot(at.X - startAt.X, at.Y - startAt.Y) > DeadMovePx) moveLive = true;
+            if (g.Kind == TouchKind.Zoom && zoomLive && refDist > 0 && dist > 0)
+            {
+                s.Scale = dist / refDist;
+                refDist = dist;
+            }
+            if (moveLive)
+            {
+                s.Dx = at.X - refAt.X;
+                s.Dy = at.Y - refAt.Y;
+                refAt = at;
+            }
+            s.Changed = s.Scale != 1 || s.Dx != 0 || s.Dy != 0;
+            if (g.Last) has = false;   // the next zoom or move starts afresh
+            return s;
+        }
+
+        static float Hypot(float x, float y) { return (float)Math.Sqrt(x * x + y * y); }
+    }
+
+    /// <summary>The rules for touch, as plain functions for the self-tests.</summary>
+    public static class TouchRules
+    {
+        /// <summary>A line begun this recently, and this short on screen, when a second finger lands was only the first finger touching down.</summary>
+        public const double FreshSeconds = 0.3;
+        public const float FreshLengthPx = 24;
+
+        /// <summary>
+        /// Whether the ink layer takes touch (and so two-finger gestures) instead of letting it through: only while the
+        /// page hides what is below (a board page, the frozen screen), not in Chuột mode, not while the bypass key is
+        /// held, and not while the pointer is over a hole (the taskbar, our own windows) that must keep its clicks.
+        /// </summary>
+        public static bool TakesTouch(bool on, bool opaquePage, bool mouseMode, bool bypass, bool overHole)
+        {
+            return on && opaquePage && !mouseMode && !bypass && !overHole;
+        }
+
+        /// <summary>When a second finger lands: whether the line in progress is dropped (not kept, not in undo) rather than ended.</summary>
+        public static bool DropFresh(double ageSeconds, float screenLength)
+        {
+            return ageSeconds >= 0 && ageSeconds < FreshSeconds && screenLength < FreshLengthPx;
+        }
+
+        /// <summary>GetSystemMetrics(SM_DIGITIZER): a ready multi-touch screen (NID_MULTI_INPUT | NID_READY).</summary>
+        public static bool MultiTouch(int digitizer) { return (digitizer & 0xC0) == 0xC0; }
+
+        /// <summary>The window's extended style with or without WS_EX_TRANSPARENT (touches and clicks fall through).</summary>
+        public static int ClickThrough(int exStyle, bool through)
+        {
+            return through ? exStyle | Win32.Ws.ExTransparent : exStyle & ~Win32.Ws.ExTransparent;
+        }
+
+        /// <summary>
+        /// SetGestureConfig for the ink layer: zoom and the two-finger move only. One-finger panning (which would take
+        /// the finger away from drawing), inertia, rotation, two-finger tap and press-and-tap are off.
+        /// </summary>
+        public static GESTURECONFIG[] Config()
+        {
+            const uint want = Win32.Gid.Want;
+            return new[]
+            {
+                new GESTURECONFIG { dwID = Win32.Gid.Zoom, dwWant = want, dwBlock = 0 },
+                new GESTURECONFIG
+                {
+                    dwID = Win32.Gid.Pan, dwWant = want,
+                    dwBlock = Win32.Gid.PanSingleFingerVertically | Win32.Gid.PanSingleFingerHorizontally | Win32.Gid.PanWithGutter | Win32.Gid.PanWithInertia,
+                },
+                new GESTURECONFIG { dwID = Win32.Gid.Rotate, dwWant = 0, dwBlock = want },
+                new GESTURECONFIG { dwID = Win32.Gid.TwoFingerTap, dwWant = 0, dwBlock = want },
+                new GESTURECONFIG { dwID = Win32.Gid.PressAndTap, dwWant = 0, dwBlock = want },
+            };
         }
     }
 

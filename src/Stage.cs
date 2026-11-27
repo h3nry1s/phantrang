@@ -745,6 +745,28 @@ namespace PhanTrang
             }
         }
 
+        /// <summary>
+        /// A second finger landed: the line in progress was only the first finger touching down if it is very new and
+        /// very short (<see cref="TouchRules.DropFresh"/>). Such a line is taken back entirely (not left as a dot, not
+        /// in undo); anything else is just ended. True when a line was dropped.
+        /// </summary>
+        public bool DropFreshStroke(double now)
+        {
+            var p = pen;
+            if (p == null) return false;
+            float length = 0;
+            for (int i = 1; i < p.Pts.Count; i++)
+            {
+                float dx = p.Pts[i].X - p.Pts[i - 1].X, dy = p.Pts[i].Y - p.Pts[i - 1].Y;
+                length += (float)Math.Sqrt(dx * dx + dy * dy);
+            }
+            if (!TouchRules.DropFresh(now - p.Start, length * PageZoom)) return false;
+            Touch(p.Bounds);
+            pen = null;
+            Current.Forget(p);
+            return true;
+        }
+
         // undo may move a picture away from its old place: repaint everything (rare, so cheap enough)
         public void Undo() { EndAll(); Current.Undo(); repaintAll = true; }
         public void Redo() { EndAll(); Current.Redo(); repaintAll = true; }
@@ -978,6 +1000,62 @@ namespace PhanTrang
 
         public bool Visible { get; private set; }
         public RECT Monitor { get { return monitor; } }
+
+        /// <summary>A zoom or two-finger move on the layer (only while it <see cref="TakesTouch"/>), on the UI thread.</summary>
+        public event Action<TouchGesture> Gesture;
+        /// <summary>True while the layer catches touches (and so two-finger gestures) instead of letting them through.</summary>
+        public bool TakesTouch { get; private set; }
+
+        public ScreenLayer() { glass.Handles = OnMessage; }
+
+        /// <summary>The window's extended style now (for the self-tests).</summary>
+        public int ExStyle { get { return Win32.GetWindowLong(glass.Handle, Win32.GwlExStyle); } }
+
+        /// <summary>
+        /// Lets touches and clicks fall through to the window below (the usual see-through layer) or catches them, so
+        /// Windows sends the layer the two-finger zoom and move. Only for a page that hides what is below: see
+        /// <see cref="TouchRules.TakesTouch"/>. One finger still becomes the mouse, which the click gate handles as before.
+        /// </summary>
+        public void TakeTouch(bool want)
+        {
+            if (want == TakesTouch) return;
+            TakesTouch = want;
+            int ex = Win32.GetWindowLong(glass.Handle, Win32.GwlExStyle);
+            Win32.SetWindowLong(glass.Handle, Win32.GwlExStyle, TouchRules.ClickThrough(ex, !want));
+            if (want) ConfigureGestures();
+        }
+
+        void ConfigureGestures()
+        {
+            try
+            {
+                var config = TouchRules.Config();
+                Win32.SetGestureConfig(glass.Handle, 0, (uint)config.Length, config, (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(GESTURECONFIG)));
+            }
+            catch (EntryPointNotFoundException) { }   // no touch gestures in this Windows: nothing to set
+        }
+
+        bool OnMessage(System.Windows.Forms.Message m)
+        {
+            if (m.Msg == Win32.Wm.GestureNotify)
+            {
+                // Windows asks which gestures we want just before one starts
+                ConfigureGestures();
+                return false;
+            }
+            if (m.Msg != Win32.Wm.Gesture) return false;
+            var info = new GESTUREINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(GESTUREINFO)) };
+            if (!Win32.GetGestureInfo(m.LParam, ref info)) return false;
+            var g = TouchGesture.From(info);
+            var report = Gesture;
+            if (report != null && TakesTouch)
+                try { report(g); }
+                catch (Exception e) { Log.Write("cử chỉ chạm: " + e.Message); }
+            // the zoom and the move are ours (and their handle is closed here); begin, end and the rest go on to DefWindowProc
+            if (g.Kind != TouchKind.Zoom && g.Kind != TouchKind.Pan) return false;
+            Win32.CloseGestureInfoHandle(m.LParam);
+            return true;
+        }
 
         public void Show()
         {

@@ -38,6 +38,9 @@ namespace PhanTrang
         PointF pressedAt, panAt;
         readonly ZoomControl zoom;
         string toolBeforePan;                          // what the hand («Kéo trang») gives back
+        readonly PinchTracker pinch = new PinchTracker();
+        bool pinchHold;                                // two fingers came down during this press: nothing more is drawn until it is let go
+        bool pinchCoached;                             // the two-finger hint was considered this run
         readonly Dictionary<string, double> lastCounted = new Dictionary<string, double>();
         double lastFrame, lastMoved, showBarUntil, lastZoneScan = -1, lastRaise, quietUntil, lastGateCheck;
         int lastX = int.MinValue, lastY;
@@ -63,6 +66,7 @@ namespace PhanTrang
             // the zoom never changes in the middle of a line; whatever is half drawn is ended before it does
             zoom = new ZoomControl(() => Stage.View) { Busy = () => leftHeld && Settings.Tool != "pan", BeforeChange = () => Stage.EndAll() };
             gate.Report = OnGate;
+            layer.Gesture += OnTouch;
             rawMouse.Button += (b, down) => { if (down) holdGuard.RawDown(b, Now); else holdGuard.RawUp(b, Now); };
             gate.HoleTest = geo.Hit;
             geo.ShiftHeld = () => ShiftDown;
@@ -288,6 +292,9 @@ namespace PhanTrang
             rawMouse.Stop();
             BindEdit(false);
             leftHeld = rightHeld = false;
+            layer.TakeTouch(false);
+            pinch.Reset();
+            pinchHold = false;
             Stage.EndAll();
             Stage.Unfreeze();
             Stage.ClearScreen();
@@ -472,6 +479,55 @@ namespace PhanTrang
             Refresh();
         }
 
+        // ---- two fingers (touch screens) ----
+
+        /// <summary>
+        /// The layer catches touches (so Windows sends it the two-finger zoom and move) only on a page that hides what
+        /// is below; see <see cref="TouchRules.TakesTouch"/>. It never changes in the middle of a press or a pinch.
+        /// </summary>
+        void UpdateTouch(bool bypass, bool overHole)
+        {
+            bool want = TouchRules.TakesTouch(on, Stage.Book.Zoomable, MouseMode, bypass, overHole);
+            if (want == layer.TakesTouch || leftHeld || pinch.Active) return;
+            layer.TakeTouch(want);
+            if (!want || pinchCoached || !Stage.Book.OnBoard) return;
+            // the first three times on a touch screen: how to zoom with two fingers (never promised on a screen without touch)
+            pinchCoached = true;
+            if (Settings.HintSeen("pinch") >= 3 || !TouchRules.MultiTouch(Win32.GetSystemMetrics(Win32.SmDigitizer))) return;
+            Settings.MarkHint("pinch");
+            toolbar.Coach(new[] { new[] { "Chụm hai ngón", "để phóng to, thu nhỏ" }, new[] { "Hai ngón kéo", "để dời trang" } });
+        }
+
+        /// <summary>
+        /// A two-finger zoom or move on the layer. When the second finger lands, the line the first one began is ended
+        /// (or dropped, if it was only that finger touching down), and that press draws nothing more.
+        /// </summary>
+        void OnTouch(TouchGesture g)
+        {
+            if (!on) { pinch.Reset(); return; }
+            var s = pinch.Feed(g);
+            if (s.Began && leftHeld)
+            {
+                pinchHold = true;
+                Stage.DropFreshStroke(Now);
+                Stage.EndAll();
+                toolbar.Rebuild();
+            }
+            if (s.Changed && Stage.Book.Zoomable)
+            {
+                FollowPage();
+                if (zoom.Pinch(s.Scale, ToLayer(s.At), s.Dx, s.Dy))
+                {
+                    CountGesture("zoom.pinch");
+                    // a frozen screen pinched back to 100 % stays until the fingers lift, so the pinch is not cut off
+                    if (Stage.Book.Frozen != null && !zoom.Zoomed) { RefreshTyping(); toolbar.Rebuild(); lastMoved = Now; }
+                    else Zoomed();
+                }
+            }
+            if (s.Ended && Stage.Book.Frozen != null && !zoom.Zoomed) ExitFreeze();
+            else if (s.Changed || s.Began || s.Ended) Frame();
+        }
+
         /// <summary>A desktop point on the layer's screen (where the pointer and the rulers are drawn).</summary>
         PointF ToLayer(POINT p) { var m = layer.Monitor; return new PointF(p.X - m.Left, p.Y - m.Top); }
         /// <summary>A desktop point on the page being written on (through the zoom): every tool works with these.</summary>
@@ -509,6 +565,7 @@ namespace PhanTrang
             leftHeld = true;
             holdGuard.Pressed(0, Now);
             pressedAt = screen;
+            if (pinch.Active) { pinchHold = true; Frame(); return; }   // a finger of a pinch in progress: it draws nothing
             switch (tool)
             {
                 case "stamp": Stage.AddStamp(Settings.StampKind, at); Sounds.StampSound(); toolbar.Rebuild(); break;
@@ -528,7 +585,7 @@ namespace PhanTrang
         void Released(int button)
         {
             holdGuard.Released(button);
-            if (button == 0) toolbar.EndDrag();
+            if (button == 0) { toolbar.EndDrag(); pinchHold = false; }
             if (button == 0 && leftHeld) { leftHeld = false; Stage.EndAll(); toolbar.Rebuild(); }
             else if (button == 1) rightHeld = false;
             if (!leftHeld && !rightHeld) Stage.Look.Held = false;
@@ -710,9 +767,10 @@ namespace PhanTrang
             if (toolbar.Revealed) holes.AddRange(toolbar.ScreenRects);
             gate.Holes = holes.ToArray();
             UpdateInput();
+            UpdateTouch(bypass, overZone);
 
             var at = ToLayer(p);
-            if (leftHeld) Dragged(at);
+            if (leftHeld && !pinchHold) Dragged(at);
             layer.Frame(at.X, at.Y, dt, now);
 
             if (now - lastRaise > 1) { lastRaise = now; Restack(); }

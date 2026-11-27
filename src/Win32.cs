@@ -49,6 +49,16 @@ namespace PhanTrang
         {
             public const int Activate = 0x21 /* WM_MOUSEACTIVATE */, SetCursor = 0x20, Quit = 0x12, HotKey = 0x312;
             public const int MouseMove = 0x200, LButtonDown = 0x201, LButtonUp = 0x202, RButtonDown = 0x204, RButtonUp = 0x205;
+            public const int Gesture = 0x119, GestureNotify = 0x11A;
+        }
+
+        /// <summary>WM_GESTURE: which gesture (GID_*), its phase (GF_*), and the SetGestureConfig switches (GC_*).</summary>
+        public static class Gid
+        {
+            public const int Begin = 1, End = 2, Zoom = 3, Pan = 4, Rotate = 5, TwoFingerTap = 6, PressAndTap = 7;
+            public const int FlagBegin = 1, FlagInertia = 2, FlagEnd = 4;
+            public const int Want = 1;
+            public const int PanSingleFingerVertically = 2, PanSingleFingerHorizontally = 4, PanWithGutter = 8, PanWithInertia = 0x10;
         }
 
         public static class Mod
@@ -73,7 +83,9 @@ namespace PhanTrang
             public const int ExTransparent = 0x20, ExToolWindow = 0x80, ExTopmost = 0x8, ExLayered = 0x80000, ExNoActivate = 0x8000000;
         }
 
-        public const int MouseActivateNo = 3;          // MA_NOACTIVATE
+        public const int GwlExStyle = -20;
+        public const int SmDigitizer = 94;
+        public const int MouseActivateNo = 3;         // MA_NOACTIVATE
         public const int ShowHide = 0, ShowNoActivate = 4;
         public const uint LayeredAlpha = 2;            // ULW_ALPHA
         public const uint SrcCopy = 0x00CC0020;
@@ -87,6 +99,9 @@ namespace PhanTrang
         [DllImport("user32.dll")] public static extern bool EnumWindows(WindowVisitor visit, IntPtr data);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] public static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+        [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
 
         // ---- layered drawing ----
@@ -118,6 +133,11 @@ namespace PhanTrang
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         [DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string name);
         [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+
+        // ---- touch gestures ----
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool GetGestureInfo(IntPtr gestureInfo, ref GESTUREINFO info);
+        [DllImport("user32.dll")] public static extern bool CloseGestureInfoHandle(IntPtr gestureInfo);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool SetGestureConfig(IntPtr hwnd, uint reserved, uint count, GESTURECONFIG[] configs, uint size);
 
         public static bool KeyDown(int vk) { return vk != 0 && (GetAsyncKeyState(vk) & 0x8000) != 0; }
         public static POINT CursorPos() { POINT p; GetCursorPos(out p); return p; }
@@ -192,6 +212,25 @@ namespace PhanTrang
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+
+    /// <summary>POINTS: a point packed in two shorts (desktop pixels; negative on a monitor left of or above the main one).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINTS { public short X, Y; }
+
+    /// <summary>One WM_GESTURE message, as GetGestureInfo fills it (56 bytes in a 64-bit process, 48 in a 32-bit one).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GESTUREINFO
+    {
+        public uint cbSize, dwFlags, dwID;
+        public IntPtr hwndTarget;
+        public POINTS ptsLocation;
+        public uint dwInstanceID, dwSequenceID;
+        public ulong ullArguments;
+        public uint cbExtraArgs;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GESTURECONFIG { public uint dwID, dwWant, dwBlock; }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public POINT pt; }

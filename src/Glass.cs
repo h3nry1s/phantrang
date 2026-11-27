@@ -22,6 +22,8 @@ namespace PhanTrang
     {
         /// <summary>Messages other than the activation ones, for windows that react to the mouse.</summary>
         public event Action<Message> Received;
+        /// <summary>A message the owner answers itself (it then never reaches DefWindowProc); true when handled.</summary>
+        public Func<Message, bool> Handles;
 
         public GlassWindow(bool seeThrough)
         {
@@ -35,6 +37,12 @@ namespace PhanTrang
             if (m.Msg == Win32.Wm.Activate)
             {
                 m.Result = new IntPtr(Win32.MouseActivateNo);
+                return;
+            }
+            var h = Handles;
+            if (h != null && h(m))
+            {
+                m.Result = IntPtr.Zero;
                 return;
             }
             var r = Received;
