@@ -487,7 +487,7 @@ namespace PhanTrang
         /// </summary>
         void UpdateTouch(bool bypass, bool overHole)
         {
-            bool want = TouchRules.TakesTouch(on, Stage.Book.Zoomable, MouseMode, bypass, overHole);
+            bool want = TouchRules.TakesTouch(TouchRules.MultiTouch(Win32.GetSystemMetrics(Win32.SmDigitizer)), on, Stage.Book.Zoomable, MouseMode, bypass, overHole);
             if (want == layer.TakesTouch || leftHeld || pinch.Active) return;
             layer.TakeTouch(want);
             if (!want || pinchCoached || !Stage.Book.OnBoard) return;

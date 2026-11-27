@@ -1416,11 +1416,11 @@ static class T
         });
         Run("chụm ngón: lớp vẽ nhận chạm chỉ khi (bảng hoặc đứng hình) ∧ không Chuột ∧ không bypass (bảng chân lý)", () =>
         {
-            for (int i = 0; i < 32; i++)
+            for (int i = 0; i < 64; i++)
             {
-                bool on = (i & 1) != 0, opaque = (i & 2) != 0, mouse = (i & 4) != 0, bypass = (i & 8) != 0, hole = (i & 16) != 0;
-                Eq(on && opaque && !mouse && !bypass && !hole, TouchRules.TakesTouch(on, opaque, mouse, bypass, hole),
-                    "bật=" + on + " đục=" + opaque + " chuột=" + mouse + " bypass=" + bypass + " lỗ=" + hole);
+                bool on = (i & 1) != 0, multi = (i & 32) != 0, opaque = (i & 2) != 0, mouse = (i & 4) != 0, bypass = (i & 8) != 0, hole = (i & 16) != 0;
+                Eq(multi && on && opaque && !mouse && !bypass && !hole, TouchRules.TakesTouch(multi, on, opaque, mouse, bypass, hole),
+                    "đa chạm=" + multi + " bật=" + on + " đục=" + opaque + " chuột=" + mouse + " bypass=" + bypass + " lỗ=" + hole);
             }
             var sc = new Stage(); sc.RefH = 360; sc.Resize(640, 360);
             Check(!sc.Book.Zoomable, "màn hình thật (trong suốt): không nhận chạm");

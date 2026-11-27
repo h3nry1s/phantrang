@@ -473,13 +473,13 @@ namespace PhanTrang
         public const float FreshLengthPx = 24;
 
         /// <summary>
-        /// Whether the ink layer takes touch (and so two-finger gestures) instead of letting it through: only while the
+        /// Whether the ink layer takes touch (and so two-finger gestures) instead of letting it through: only on a screen with multi-touch (mouse-only machines keep the click-through layer as before), only while the
         /// page hides what is below (a board page, the frozen screen), not in Chuột mode, not while the bypass key is
         /// held, and not while the pointer is over a hole (the taskbar, our own windows) that must keep its clicks.
         /// </summary>
-        public static bool TakesTouch(bool on, bool opaquePage, bool mouseMode, bool bypass, bool overHole)
+        public static bool TakesTouch(bool multiTouch, bool on, bool opaquePage, bool mouseMode, bool bypass, bool overHole)
         {
-            return on && opaquePage && !mouseMode && !bypass && !overHole;
+            return multiTouch && on && opaquePage && !mouseMode && !bypass && !overHole;
         }
 
         /// <summary>When a second finger lands: whether the line in progress is dropped (not kept, not in undo) rather than ended.</summary>
