@@ -615,7 +615,7 @@ namespace PhanTrang
             this.k = k;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable, true);
             Text = text;
-            Height = (int)Math.Round(40 * k);
+            Height = (int)Math.Round(44 * k);
             Cursor = Cursors.Hand;
             TabStop = true;
             AccessibleRole = AccessibleRole.PageTab;
@@ -644,7 +644,7 @@ namespace PhanTrang
                 using (var shape = Draw.Round(new RectangleF(0, 0, Width - 1, Height - 1), 9 * k)) using (var fill = new SolidBrush(selected ? Theme.Board : Theme.Hover)) g.FillPath(fill, shape);
             if (Focused && ShowFocusCues)
                 using (var shape = Draw.Round(new RectangleF(1, 1, Width - 3, Height - 3), 9 * k)) using (var pen = new Pen(Theme.Yellow, 2 * k)) g.DrawPath(pen, shape);
-            using (var f = Fonts.Get(selected ? "uiSemi" : "ui", 15 * k))
+            using (var f = Fonts.Get(selected ? "uiSemi" : "ui", 17 * k))
                 Ui.Text(g, Text, f, selected ? Theme.Chalk : Theme.Ink, new Rectangle((int)Math.Round(12 * k), 0, Width - (int)Math.Round(16 * k), Height),
                     TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         }
