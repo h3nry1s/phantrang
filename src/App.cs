@@ -815,6 +815,7 @@ namespace PhanTrang
                     Win32.SetWindowPos(f.Handle, Win32.Topmost, 0, 0, 0, 0, Win32.Swp.KeepPlace);
             geo.Raise();
             toolbar.Raise();
+            ShellZones.RaiseOurMenus();   // an open menu stays above the board, the panel and the bar (YC-035)
         }
     }
 }

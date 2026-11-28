@@ -144,10 +144,9 @@ namespace PhanTrang
         {
             Release(menu.Items);
             float k = MenuScale;
-            var previous = menuFont;
-            menuFont = Fonts.Get("ui", 14 * k);
-            menu.Font = menuFont;
-            if (previous != null) previous.Dispose();   // only the font made here: the default one is shared by every menu
+            // the menu keeps its font when the new one is equal (Control.Font compares by value): freeing "the old one"
+            // freed the font still in use, and every later opening threw "Parameter is not valid" (YC-035)
+            menuFont = MenuFont.Use(menu, menuFont, Fonts.Get("ui", 14 * k));
             menu.ShowImageMargin = true;
             menu.ImageScalingSize = new Size((int)(20 * k), (int)(20 * k));
             menu.MinimumSize = new Size((int)(270 * k), 0);
@@ -394,6 +393,17 @@ namespace PhanTrang
             found.Clear();
             Win32.EnumWindows(visitor, IntPtr.Zero);
             return found.ToArray();
+        }
+
+        /// <summary>
+        /// Puts our open drop-down menus (a card's class menu, the panel's class menu, the tray menu) back on top. The
+        /// board, the panel and the bar are raised every second; before, they then covered a menu that was open.
+        /// </summary>
+        public static void RaiseOurMenus()
+        {
+            var menus = new List<IntPtr>();
+            Win32.EnumWindows((h, d) => { if (Win32.IsWindowVisible(h) && Control.FromHandle(h) is ToolStripDropDown) menus.Add(h); return true; }, IntPtr.Zero);
+            for (int i = menus.Count - 1; i >= 0; i--) Win32.SetWindowPos(menus[i], Win32.Topmost, 0, 0, 0, 0, Win32.Swp.KeepPlace);   // lowest first: they keep their order
         }
 
         /// <summary>

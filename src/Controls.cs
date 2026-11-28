@@ -235,6 +235,24 @@ namespace PhanTrang
         }
     }
 
+    /// <summary>A menu's own font, made again when the menu is rebuilt (its size follows the screen's scale).</summary>
+    public static class MenuFont
+    {
+        /// <summary>
+        /// Gives 'menu' the font 'wanted' and returns the font it now uses; the one it no longer uses is freed.
+        /// Control.Font compares by value: given a font equal to the one it has, the menu keeps its old font object.
+        /// Freeing "the old one" then freed the font in use, and the next opening threw "Parameter is not valid" (YC-035).
+        /// </summary>
+        public static Font Use(ToolStrip menu, Font current, Font wanted)
+        {
+            menu.Font = wanted;
+            var inUse = menu.Font;
+            if (current != null && !ReferenceEquals(current, inUse)) current.Dispose();
+            if (wanted != null && !ReferenceEquals(wanted, inUse)) wanted.Dispose();
+            return inUse;
+        }
+    }
+
     /// <summary>Menus (tray, drop-downs) on cream paper with the green selection, instead of the grey Windows look.</summary>
     class PaperMenuRenderer : ToolStripProfessionalRenderer
     {

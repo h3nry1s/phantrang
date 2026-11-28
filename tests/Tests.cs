@@ -699,6 +699,58 @@ static class T
             }
             finally { glass.DestroyHandle(); }
         });
+        Console.WriteLine("\nMenu khay mở lại nhiều lần vẫn bấm được (YC-035)");
+        Run("mở menu lần hai cùng cỡ chữ: phông đang dùng không bị giải phóng, đo chữ và thêm mục không lỗi", () =>
+        {
+            using (var menu = new System.Windows.Forms.ContextMenuStrip())
+            {
+                Font current = null;
+                for (int opening = 1; opening <= 3; opening++)
+                {
+                    foreach (System.Windows.Forms.ToolStripItem old in menu.Items.Cast<System.Windows.Forms.ToolStripItem>().ToList()) { menu.Items.Remove(old); old.Dispose(); }
+                    current = MenuFont.Use(menu, current, Fonts.Get("ui", 14));
+                    Check(ReferenceEquals(current, menu.Font), "hàm trả về đúng phông menu đang dùng (lần " + opening + ")");
+                    try
+                    {
+                        System.Windows.Forms.TextRenderer.MeasureText("Bắt đầu dạy", menu.Font);
+                        menu.Items.Add("Bắt đầu dạy");
+                        menu.Items.Add("Cài đặt…");
+                        menu.PerformLayout();
+                    }
+                    catch (ArgumentException e) { throw new Exception("lần mở " + opening + ": " + e.Message); }
+                }
+                // a bigger screen scale: a new font, and the one before is freed
+                var before = current;
+                current = MenuFont.Use(menu, current, Fonts.Get("ui", 21));
+                Check(!ReferenceEquals(before, current) && ReferenceEquals(current, menu.Font), "cỡ mới: phông mới");
+                Near(21, menu.Font.Size, 0.01, "cỡ chữ mới");
+            }
+        });
+        Run("tấm bảng, khung, thanh nâng lên mỗi giây không che menu đang mở: menu được đưa lại lên trên", () =>
+        {
+            using (var menu = new System.Windows.Forms.ContextMenuStrip { Opacity = 0 })
+            {
+                var board = new GlassWindow(true);
+                try
+                {
+                    menu.Items.Add("Lớp 6C");
+                    menu.Show(new Point(0, 0));
+                    System.Windows.Forms.Application.DoEvents();
+                    board.Raise();   // what Restack does every second
+                    Func<int> menuAboveBoard = () =>
+                    {
+                        int order = 0, m = -1, b = -1;
+                        Win32.EnumWindows((h, d) => { if (h == menu.Handle) m = order; if (h == board.Handle) b = order; order++; return true; }, IntPtr.Zero);
+                        return m >= 0 && b >= 0 ? (m < b ? 1 : 0) : -1;
+                    };
+                    Eq(0, menuAboveBoard(), "tấm bảng vừa nâng lên đè menu");
+                    ShellZones.RaiseOurMenus();
+                    Eq(1, menuAboveBoard(), "menu lại ở trên tấm bảng");
+                    menu.Close();
+                }
+                finally { board.DestroyHandle(); }
+            }
+        });
         Console.WriteLine("\nLớp học: menu đổi lớp trên thẻ bấm được khi bảng đang bật (YC-026)");
         Func<System.Windows.Forms.Control, bool> inZones = w =>
         {
