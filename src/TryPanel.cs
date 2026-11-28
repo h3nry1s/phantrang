@@ -7,7 +7,7 @@ using System.Windows.Forms;
 namespace PhanTrang
 {
     /// <summary>
-    /// "Thử ngay": a page of an exercise book inside the Settings window where the pointer can be tried, life-size,
+    /// "Thử ngay": a small green chalkboard inside the Settings window where the pointer can be tried, life-size,
     /// without switching Phấn Trắng on for the whole screen. Move to see it, click to tap, drag to draw.
     /// </summary>
     class TryPanel : Control
@@ -21,6 +21,7 @@ namespace PhanTrang
         PointF mouse, pressedAt;
         bool over, drawing, preciseTimer, tried;
         static Cursor invisible;
+        static readonly Color ChalkYellow = Color.FromArgb(255, 214, 92);
 
         public TryPanel(TeacherApp app)
         {
@@ -59,7 +60,7 @@ namespace PhanTrang
             look.Kind = Settings.Pointer;
             look.Size = Settings.PointerSize;
             look.Shadow = Settings.Shadow;
-            stage.InkColor = Catalog.InkColor;
+            stage.InkColor = Catalog.Readable(Catalog.InkColor, "green");   // dark ink turns to chalk, as on the real green board
             stage.WidthFactor = Catalog.WidthFactor;
             if (Width > 2 && Height > 2) { PaintPage(); stage.Invalidate(); }
             if (!ticker.Enabled) ticker.Start();
@@ -102,18 +103,18 @@ namespace PhanTrang
             using (var f = FitFont(g, text, px, room)) using (var b = new SolidBrush(c)) g.DrawString(text, f, b, x, y);
         }
 
-        /// <summary>The exercise-book page behind the pointer: a heading, a lesson title and a "10" stamp.</summary>
+        /// <summary>The green board behind the pointer: a heading, a lesson title in chalk and a "10" stamp.</summary>
         void PaintPage()
         {
             if (page != null) page.Dispose();
-            page = Paper.Make("oli", Width, Height, stage.RefH * 0.55);
+            page = Paper.Make("green", Width, Height, stage.RefH * 0.55);
             using (var g = Graphics.FromImage(page))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
                 float u = Math.Min(Height / 100f, Width / 62f), left = 9 * u, room = Width - left - 4 * u;
-                Write(g, "Tập viết: ă â ê", 7.5f * u, Theme.Purple, left, 7 * u, room);
-                Write(g, "Bài 5: Phân số", 5.5f * u, Theme.Ink, left, 20 * u, room);
+                Write(g, "Tập viết: ă â ê", 7.5f * u, ChalkYellow, left, 7 * u, room);
+                Write(g, "Bài 5: Phân số", 5.5f * u, Theme.Chalk, left, 20 * u, room);
                 StampMark.DrawAt(g, "diem10", new PointF(Width - 14 * u, Height - 14 * u), 16 * u, 1);
             }
         }
