@@ -108,7 +108,6 @@ static class T
         return new List<Sheet> { p1, p2 };
     }
 
-    static string Doc(string pagesJson) { return "{\"app\":\"PhanTrang\",\"version\":1,\"aspect\":1.77778,\"pages\":" + pagesJson + "}"; }
 
     // ---------------- tests ----------------
 
@@ -141,120 +140,18 @@ static class T
             Check(!MathInput.Apply("x^2", 0, out r, out c), "con trỏ ở đầu");
         });
 
-        Console.WriteLine("\nBài giảng: lưu và mở");
-        Run("lưu rồi mở lại cùng cỡ màn hình", () =>
-        {
-            string f = Path.Combine(Tmp, "a.phantrang");
-            Lesson.Save(f, Sample(), 1920, 1080, "green");
-            var back = Lesson.Load(f, 1920, 1080);
-            Eq(2, back.Count, "số trang");
-            Eq(2, back[0].Marks.Count, "trang 1");
-            Eq(2, back[1].Marks.Count, "trang 2 (nét vẽ tạm không được lưu)");
-            var t = (TextMark)back[0].Marks[0];
-            Eq("Bài 5: √16 = 4, x² ≥ 0", t.Text, "chữ");
-            Near(130, t.Pos.X, 0.5, "x"); Near(86, t.Pos.Y, 0.5, "y"); Near(52, t.Px, 0.1, "cỡ chữ");
-            Eq(40, ((PenMark)back[0].Marks[1]).Pts.Count, "số điểm nét vẽ");
-        });
-        Run("mỗi trang giữ loại bảng riêng", () =>
-        {
-            string f = Path.Combine(Tmp, "b.phantrang");
-            Lesson.Save(f, Sample(), 1920, 1080, "green");
-            var back = Lesson.Load(f, 1920, 1080);
-            Eq("green", back[0].Board, "trang 1"); Eq("oli", back[1].Board, "trang 2");
-        });
-        Run("mở trên máy chiếu nhỏ hơn: đúng tỉ lệ", () =>
-        {
-            string f = Path.Combine(Tmp, "c.phantrang");
-            Lesson.Save(f, Sample(), 1920, 1080, "green");
-            var back = Lesson.Load(f, 1366, 768);
-            var st = (StampMark)back[1].Marks[1];
-            double k = 768 / 1080.0, off = (1366 - 1920 * k) / 2;
-            Near(900 * k + off, st.Center.X, 1, "x"); Near(500 * k, st.Center.Y, 1, "y"); Near(92 * k, st.Size, 0.5, "cỡ dấu");
-        });
-        Run("mở trên màn 4:3: nội dung được canh giữa", () =>
-        {
-            string f = Path.Combine(Tmp, "d.phantrang");
-            Lesson.Save(f, Sample(), 1920, 1080, "green");
-            var back = Lesson.Load(f, 1024, 768);
-            var t = (TextMark)back[0].Marks[0];
-            double k = 768 / 1080.0, off = (1024 - 1920 * k) / 2;
-            Near(130 * k + off, t.Pos.X, 1, "x");
-        });
-        Run("lưu đè bài cũ không để lại tệp tạm", () =>
-        {
-            string f = Path.Combine(Tmp, "e.phantrang");
-            Lesson.Save(f, Sample(), 1920, 1080, "green");
-            var one = new List<Sheet> { new Sheet { Board = "white" } }; one[0].Marks.Add(Text("mới", 10, 10));
-            Lesson.Save(f, one, 1920, 1080, "green");
-            Eq(1, Lesson.Load(f, 1920, 1080).Count, "số trang sau khi lưu đè");
-            Check(!File.Exists(f + ".tmp"), "còn tệp .tmp");
-        });
-        Run("xuất mỗi trang thành một ảnh PNG", () =>
-        {
-            int n = Lesson.ExportImages(Path.Combine(Tmp, "bang.png"), Sample(), 800, 450, "green");
-            Eq(2, n, "số ảnh");
-            using (var img = Image.FromFile(Path.Combine(Tmp, "bang-2.png"))) { Eq(800, img.Width, "rộng"); Eq(450, img.Height, "cao"); }
-        });
-
-        Console.WriteLine("\nBài giảng: tệp hỏng hoặc độc hại (tệp gửi qua USB, Zalo)");
-        Run("không phải JSON → báo lỗi rõ ràng", () => Throws<InvalidDataException>(() => Lesson.Parse("đây không phải bài giảng", 1920, 1080), "chữ thường"));
-        Run("thiếu pages / pages sai kiểu / không có trang", () =>
-        {
-            Throws<InvalidDataException>(() => Lesson.Parse("{\"app\":\"x\"}", 1920, 1080), "thiếu pages");
-            Throws<InvalidDataException>(() => Lesson.Parse("{\"pages\":\"abc\"}", 1920, 1080), "pages là chuỗi");
-            Throws<InvalidDataException>(() => Lesson.Parse("{\"pages\":[]}", 1920, 1080), "pages rỗng");
-            Throws<InvalidDataException>(() => Lesson.Parse("[1,2,3]", 1920, 1080), "gốc là mảng");
-        });
-        Run("JSON lồng quá sâu bị từ chối", () =>
-            Throws<InvalidDataException>(() => Lesson.Parse(new string('[', 5000) + new string(']', 5000), 1920, 1080), "lồng 5000 tầng"));
-        Run("quá nhiều trang bị từ chối", () =>
-        {
-            var pages = string.Join(",", Enumerable.Repeat("{\"items\":[]}", Lesson.MaxPages + 1).ToArray());
-            Throws<InvalidDataException>(() => Lesson.Parse(Doc("[" + pages + "]"), 1920, 1080), "301 trang");
-        });
-        Run("số vô lý (NaN, rất lớn, chữ) chỉ bỏ nét đó, phần còn lại vẫn mở", () =>
-        {
-            string items = "[" +
-                "{\"t\":\"text\",\"s\":\"ok\",\"f\":\"mali\",\"c\":\"FFFFFFFF\",\"px\":0.05,\"x\":0.1,\"y\":0.1}," +
-                "{\"t\":\"text\",\"s\":\"to\",\"f\":\"mali\",\"c\":\"FFFFFFFF\",\"px\":1e300,\"x\":0.1,\"y\":0.1}," +
-                "{\"t\":\"stamp\",\"k\":\"diem10\",\"x\":\"NaN\",\"y\":0.2,\"size\":0.08}," +
-                "{\"t\":\"stroke\",\"c\":\"FFFF0000\",\"w\":0.005,\"pts\":[0.1,0.1,1e40,0.2]}," +
-                "{\"t\":\"shape\",\"k\":\"arrow\",\"c\":\"FFFF0000\",\"w\":-5,\"p\":[0,0,1,1]}" + "]";
-            var back = Lesson.Parse(Doc("[{\"board\":\"green\",\"items\":" + items + "}]"), 1920, 1080);
-            Eq(1, back[0].Marks.Count, "chỉ còn nét hợp lệ");
-        });
-        Run("loại dấu, hình, phông, bảng lạ bị bỏ qua hoặc đổi về mặc định", () =>
-        {
-            string items = "[{\"t\":\"stamp\",\"k\":\"hacker\",\"x\":0.1,\"y\":0.1,\"size\":0.08},{\"t\":\"shape\",\"k\":\"virus\",\"c\":\"FFFF0000\",\"w\":0.005,\"p\":[0,0,1,1]}," +
-                "{\"t\":\"text\",\"s\":\"x\",\"f\":\"C:\\\\Windows\\\\evil.ttf\",\"c\":\"FFFFFFFF\",\"px\":0.05,\"x\":0.1,\"y\":0.1},{\"t\":\"exe\",\"run\":\"calc\"}]";
-            var back = Lesson.Parse(Doc("[{\"board\":\"..\\\\..\\\\x\",\"items\":" + items + "}]"), 1920, 1080);
-            Eq(1, back[0].Marks.Count, "chỉ còn dòng chữ");
-            Eq("mali", ((TextMark)back[0].Marks[0]).FontId, "phông lạ đổi về mặc định");
-            Eq(null, back[0].Board, "bảng lạ bị bỏ");
-        });
-        Run("chữ quá dài bị cắt bớt, màu hỏng thành màu mặc định", () =>
-        {
-            string longText = new string('a', 10000);
-            var back = Lesson.Parse(Doc("[{\"items\":[{\"t\":\"text\",\"s\":\"" + longText + "\",\"f\":\"mali\",\"c\":\"xyz\",\"px\":0.05,\"x\":0.1,\"y\":0.1}]}]"), 1920, 1080);
-            var t = (TextMark)back[0].Marks[0];
-            Eq(Lesson.MaxTextLength, t.Text.Length, "độ dài");
-            Eq(Theme.Red.ToArgb(), t.Color.ToArgb(), "màu");
-        });
-        Run("mở tệp không tồn tại → FileNotFoundException", () => Throws<FileNotFoundException>(() => Lesson.Load(Path.Combine(Tmp, "khong-co.phantrang"), 1920, 1080), "thiếu tệp"));
-
-        Console.WriteLine("\nẢnh trong bài giảng");
+        Console.WriteLine("\nẢnh trên bảng");
         Run("ảnh to được thu về 1600px, giữ tỉ lệ", () =>
         {
             var im = PictureMark.FromBytes(Png(3200, 1600));
             Eq(1600, im.Img.Width, "rộng"); Eq(800, im.Img.Height, "cao");
         });
-        Run("ảnh nhỏ giữ nguyên cỡ; JPEG lưu lại là JPEG, PNG là PNG", () =>
+        Run("ảnh nhỏ (JPEG, PNG) giữ nguyên cỡ", () =>
         {
             var j = PictureMark.FromBytes(Jpg(300, 200));
             Eq(300, j.Img.Width, "rộng");
-            Check(j.Data[0] == 0xFF && j.Data[1] == 0xD8, "JPEG");
             var p = PictureMark.FromBytes(Png(64, 64));
-            Check(p.Data[0] == 0x89 && p.Data[1] == 0x50, "PNG");
+            Eq(64, p.Img.Width, "PNG rộng");
         });
         Run("tệp không phải ảnh (đổi đuôi .png) bị từ chối", () =>
         {
@@ -263,26 +160,6 @@ static class T
             Throws<InvalidDataException>(() => PictureMark.FromBytes(null), "null");
             var broken = Png(50, 50); Array.Resize(ref broken, 40);
             Throws<InvalidDataException>(() => PictureMark.FromBytes(broken), "PNG cụt");
-        });
-        Run("ảnh được lưu trong bài và mở lại đúng chỗ", () =>
-        {
-            var im = PictureMark.FromBytes(Png(400, 300));
-            im.PlaceAt(new PointF(960, 540), 1000, 600);
-            var pages = new List<Sheet> { new Sheet { Board = "white" } };
-            pages[0].Marks.Add(im);
-            string f = Path.Combine(Tmp, "anh.phantrang");
-            Lesson.Save(f, pages, 1920, 1080, "white");
-            var back = Lesson.Load(f, 1920, 1080);
-            var b = back[0].Marks.OfType<PictureMark>().Single();
-            Near(im.Rect.X, b.Rect.X, 0.5, "x"); Near(im.Rect.Width, b.Rect.Width, 0.5, "rộng");
-            Eq(400, b.Img.Width, "điểm ảnh");
-        });
-        Run("ảnh hỏng bên trong bài giảng chỉ bỏ ảnh đó", () =>
-        {
-            string items = "[{\"t\":\"image\",\"data\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes("not an image")) + "\",\"x\":0.1,\"y\":0.1,\"w\":0.3,\"h\":0.2}," +
-                           "{\"t\":\"image\",\"data\":\"@@@ không phải base64 @@@\",\"x\":0.1,\"y\":0.1,\"w\":0.3,\"h\":0.2}," +
-                           "{\"t\":\"stamp\",\"k\":\"sao\",\"x\":0.5,\"y\":0.5,\"size\":0.08}]";
-            Eq(1, Lesson.Parse(Doc("[{\"items\":" + items + "}]"), 1920, 1080)[0].Marks.Count, "còn lại dấu sao");
         });
         Run("đặt ảnh: vừa khung, bấm là đặt, Hoàn tác lấy ra được", () =>
         {
@@ -338,16 +215,6 @@ static class T
             Check(im.Hit(new PointF(500, 680), 0), "trong ảnh sau khi xoay");
             Check(!im.Hit(new PointF(680, 500), 0), "chỗ cũ không còn là ảnh");
         });
-        Run("góc xoay được lưu trong bài và mở lại", () =>
-        {
-            var im = PictureMark.FromBytes(Png(300, 200));
-            im.Rect = new RectangleF(100, 100, 300, 200); im.Angle = 30;
-            var pages = new List<Sheet> { new Sheet { Board = "green" } }; pages[0].Marks.Add(im);
-            string f = Path.Combine(Tmp, "xoay.phantrang");
-            Lesson.Save(f, pages, 1920, 1080, "green");
-            var b = Lesson.Load(f, 1920, 1080)[0].Marks.OfType<PictureMark>().Single();
-            Near(30, b.Angle, 0.01, "góc"); Near(250, b.Center.X, 0.5, "tâm");
-        });
         Run("xoay 90° và xoá ảnh đang chọn, đều hoàn tác được", () =>
         {
             var sc = new Stage(); sc.Resize(1920, 1080); sc.RefH = 1080; sc.SetBoard("white");
@@ -387,7 +254,6 @@ static class T
             sc.LoadPages(Sample(), "black");
             Eq("green", sc.Board, "trang 1");
             sc.NextPage(); Eq("oli", sc.Board, "trang 2");
-            Check(sc.Book.HasLesson, "có nội dung");
         });
 
         Console.WriteLine("\nĐổi màn hình khác độ phân giải: trang bảng co dãn theo");
@@ -465,19 +331,16 @@ static class T
             Eq(0, sc.Book.Screen.Marks.Count, "lớp màn hình bị xoá");
             Eq(5, sc.Book.Pages[0].Marks.Count, "trang bảng còn nguyên");
         });
-        Run("màn hình khác tỉ lệ: canh giữa như khi mở bài (Lesson.Parse)", () =>
+        Run("màn hình khác tỉ lệ: co theo chiều cao, phần rộng dư chia đều hai bên", () =>
         {
-            var pages = new List<Sheet> { mixed() };
-            string f = Path.Combine(Tmp, "doi-man.phantrang");
-            Lesson.Save(f, pages, 1920, 1080, "green");
-            var opened = Lesson.Load(f, 1024, 768);
             var sc = new Stage(); sc.RefH = 1080; sc.Resize(1920, 1080);
-            sc.LoadPages(pages, "green");
+            sc.LoadPages(new List<Sheet> { mixed() }, "green");
             sc.RefH = 768; sc.Resize(1024, 768, true);
             var live = sc.Book.Pages[0].Marks;
-            for (int i = 0; i < live.Count; i++) Near(opened[0].Marks[i].Bounds.X, live[i].Bounds.X, 1.5, "Bounds.X #" + i);
-            Near(((StampMark)opened[0].Marks[3]).Center.X, ((StampMark)live[3]).Center.X, 0.5, "dấu x");
-            Near(((PictureMark)opened[0].Marks[4]).Rect.Y, ((PictureMark)live[4]).Rect.Y, 0.5, "ảnh y");
+            double k = 768 / 1080.0, off = (1024 - 1920 * k) / 2;
+            Near(130 * k + off, ((TextMark)live[0]).Pos.X, 1, "chữ x");
+            Near(900 * k + off, ((StampMark)live[3]).Center.X, 0.5, "dấu x");
+            Near(600 * k, ((PictureMark)live[4]).Rect.Y, 0.5, "ảnh y");
         });
         Run("đổi cỡ thường (khung Thử): không co dãn trang", () =>
         {
@@ -527,33 +390,6 @@ static class T
             Eq(0, sc.Current.Marks.Count, "đã lau");
             sc.Undo();
             Eq(2, sc.Current.Marks.Count, "một lần hoàn tác lấy lại cả hai");
-        });
-        Run("ảnh mở từ bài giảng giữ nguyên dữ liệu (không nén lại mỗi lần lưu)", () =>
-        {
-            var jpg = Jpg(300, 200);
-            Check(PictureMark.FromBytes(jpg, true).Data.SequenceEqual(jpg), "giữ nguyên byte");
-            var big = PictureMark.FromBytes(Png(3200, 100), true);
-            Eq(1600, big.Img.Width, "ảnh quá cỡ vẫn được thu nhỏ");
-        });
-        Run("xuất bài giảng thành PDF: mỗi trang một trang PDF, mở lại được bằng trình đọc", () =>
-        {
-            string f = Path.Combine(Tmp, "bài giảng.pdf");
-            int n = Lesson.ExportPdf(f, Sample(), 1280, 720, "green", "Bài 5: Phân số");
-            Eq(2, n, "số trang");
-            var bytes = File.ReadAllBytes(f);
-            string text = Encoding.GetEncoding(28591).GetString(bytes);
-            Check(text.StartsWith("%PDF-1.4"), "đầu tệp PDF");
-            Check(text.TrimEnd().EndsWith("%%EOF"), "cuối tệp PDF");
-            Check(text.Contains("/Count 2"), "cây trang có 2 trang");
-            Eq(2, System.Text.RegularExpressions.Regex.Matches(text, "/Subtype /Image").Count, "2 ảnh trang");
-            Check(text.Contains("/Width 1920 /Height 1080"), "trang vẽ ở 1080p cho rõ nét khi in");
-            // the cross-reference table must point at each object exactly
-            int xref = int.Parse(System.Text.RegularExpressions.Regex.Match(text, @"startxref\n(\d+)").Groups[1].Value);
-            Check(text.Substring(xref).StartsWith("xref"), "startxref trỏ đúng bảng xref");
-            var entries = System.Text.RegularExpressions.Regex.Matches(text.Substring(xref), @"(\d{10}) 00000 n");
-            for (int i = 0; i < entries.Count; i++)
-                Check(text.Substring(int.Parse(entries[i].Groups[1].Value)).StartsWith((i + 1) + " 0 obj"), "vị trí đối tượng " + (i + 1));
-            Check(!File.Exists(f + ".tmp"), "không để lại tệp tạm");
         });
         Run("dòng kẻ khi gõ: bấm đâu cũng rơi đúng đầu một dòng", () =>
         {
@@ -1274,7 +1110,7 @@ static class T
         Run("hàng lựa chọn không có nút riêng mở phía trên nút cha có trên thanh", () =>
         {
             var main = buttonIds(BarLayout.Bar(bar(true, "draw")));
-            foreach (var id in new[] { "tool:shape", "tool:image", "lesson" })
+            foreach (var id in new[] { "tool:shape", "tool:image" })
                 Check(main.Contains(BarLayout.ParentOf(id)), id + " → " + BarLayout.ParentOf(id));
             Eq(null, BarLayout.ParentOf("color"), "Màu có nút riêng");
         });
@@ -1739,7 +1575,6 @@ static class T
             Eq("class", Toolbar.OwnerIn("class", compact, BarLayout.ParentOf), "Gọn: Lớp học có nút riêng");
             var shut = bar(true, "draw"); shut.Collapsed = true;
             Eq(null, Toolbar.OwnerIn("class", BarLayout.Bar(shut), BarLayout.ParentOf), "thu gọn: hàng Lớp học đóng");
-            Eq("board", Toolbar.OwnerIn("lesson", full, BarLayout.ParentOf), "Bài giảng vẫn dưới nút Bảng");
             Eq(null, Toolbar.OwnerIn("color", BarLayout.Bar(bar(true, "pointer")), BarLayout.ParentOf), "chế độ Chỉ không có Màu → đóng");
         });
         Run("zoom: khoá đếm zoom.wheel, zoom.button, zoom.pan qua được bộ lọc", () =>
@@ -2019,22 +1854,15 @@ static class T
             sc.SetBoard("none");
             Eq(new PointF(30, 40), sc.ToPage(new PointF(30, 40)), "lớp màn hình: trang = màn hình");
         });
-        Run("zoom không đổi tệp xuất PNG và tệp lưu", () =>
+        Run("zoom không đổi nét trên trang", () =>
         {
             var sc = zoomStage("oli");
-            string d1 = Path.Combine(Tmp, "zoom-a"), d2 = Path.Combine(Tmp, "zoom-b");
-            Directory.CreateDirectory(d1); Directory.CreateDirectory(d2);
-            Lesson.ExportImages(Path.Combine(d1, "bai.png"), sc.BoardPages, 640, 360, sc.Board);
-            Lesson.Save(Path.Combine(d1, "bai.phantrang"), sc.BoardPages, 640, 360, sc.Board);
+            var pen = (PenMark)sc.BoardPages[0].Marks[0];
+            float w0 = pen.Width;
             sc.View.ZoomAt(new PointF(320, 180), 3); sc.View.PanBy(-70, 45);
             using (paint(sc)) { }
-            Lesson.ExportImages(Path.Combine(d2, "bai.png"), sc.BoardPages, 640, 360, sc.Board);
-            Lesson.Save(Path.Combine(d2, "bai.phantrang"), sc.BoardPages, 640, 360, sc.Board);
-            Check(File.ReadAllBytes(Path.Combine(d1, "bai-1.png")).SequenceEqual(File.ReadAllBytes(Path.Combine(d2, "bai-1.png"))), "ảnh xuất giống từng byte");
-            Check(File.ReadAllBytes(Path.Combine(d1, "bai.phantrang")).SequenceEqual(File.ReadAllBytes(Path.Combine(d2, "bai.phantrang"))), "tệp lưu giống từng byte");
-            var back = Lesson.Load(Path.Combine(d2, "bai.phantrang"), 640, 360);
-            var pen = (PenMark)back[0].Marks[0];
-            Near(100, pen.Pts[0].X, 0.5, "mở lại: nét ở toạ độ trang"); Near(100, pen.Pts[0].Y, 0.5, "y");
+            Near(100, pen.Pts[0].X, 0.5, "nét ở toạ độ trang"); Near(100, pen.Pts[0].Y, 0.5, "y");
+            Near(w0, pen.Width, 1e-5, "bề rộng nét giữ nguyên");
         });
 
         // ---- tools through the zoom (YC-009) ----
@@ -2145,25 +1973,17 @@ static class T
             Near(y + line.LineHeight, sc.Caret.Y, 1e-3, "con trỏ gõ xuống một dòng trên trang");
             sc.StopTyping();
         });
-        Run("nét vẽ ở zoom: xuất ảnh và tệp lưu không phụ thuộc zoom lúc xuất; Vẽ tạm vẫn mờ đi", () =>
+        Run("nét vẽ ở zoom: lưu ở toạ độ trang, không đổi khi về 100 %; Vẽ tạm vẫn mờ đi", () =>
         {
             var sc = atZoom("oli", 3, -200, -100);
             sc.BeginStroke(sc.ToPage(new PointF(100, 100)), false);
             for (int i = 1; i <= 20; i++) sc.ExtendStroke(sc.ToPage(new PointF(100 + i * 10, 120)));
             sc.EndAll();
             sc.AddStamp("tim", sc.ToPage(new PointF(400, 200)));
-            string d1 = Path.Combine(Tmp, "zoomve-a"), d2 = Path.Combine(Tmp, "zoomve-b");
-            Directory.CreateDirectory(d1); Directory.CreateDirectory(d2);
-            Lesson.ExportImages(Path.Combine(d1, "bai.png"), sc.BoardPages, 640, 360, sc.Board);
-            Lesson.Save(Path.Combine(d1, "bai.phantrang"), sc.BoardPages, 640, 360, sc.Board);
             sc.View.Reset();
-            Lesson.ExportImages(Path.Combine(d2, "bai.png"), sc.BoardPages, 640, 360, sc.Board);
-            Lesson.Save(Path.Combine(d2, "bai.phantrang"), sc.BoardPages, 640, 360, sc.Board);
-            Check(File.ReadAllBytes(Path.Combine(d1, "bai-1.png")).SequenceEqual(File.ReadAllBytes(Path.Combine(d2, "bai-1.png"))), "ảnh xuất giống từng byte");
-            var back = Lesson.Load(Path.Combine(d2, "bai.phantrang"), 640, 360);
-            var pen = (PenMark)back[0].Marks[0];
-            Near(sc.InkWidth / 3, pen.Width, 0.05, "mở lại: nét mảnh như lúc vẽ ở zoom 3");
-            Near((100 + 200) / 3f, pen.Pts[0].X, 0.5, "mở lại: toạ độ trang");
+            var pen = (PenMark)sc.BoardPages[0].Marks[0];
+            Near(sc.InkWidth / 3, pen.Width, 0.05, "nét mảnh như lúc vẽ ở zoom 3");
+            Near((100 + 200) / 3f, pen.Pts[0].X, 0.5, "toạ độ trang");
             // a "Vẽ tạm" line drawn while zoomed fades and goes as usual
             var t = atZoom("green", 2, 0, 0);
             t.VanishAfter = 0.1;
@@ -2203,12 +2023,8 @@ static class T
             var drawn = (PenMark)frozen.Marks.Last();
             Near(20, drawn.Pts[0].X, 1e-3, "nét ở toạ độ ảnh"); Near(sc.InkWidth / 2, drawn.Width, 1e-5, "nét mới giữ cỡ màn hình (InkWidth / z)");
             sc.AddStamp("sao", sc.ToPage(new PointF(120, 60)));
-            // saving, auto-saving and exporting see only the lesson's pages
-            string d = Path.Combine(Tmp, "dung-hinh"); Directory.CreateDirectory(d);
-            Eq(1, Lesson.ExportImages(Path.Combine(d, "bai.png"), sc.BoardPages, 160, 90, sc.Board), "xuất ảnh: một trang");
-            Lesson.Save(Path.Combine(d, "bai.phantrang"), sc.BoardPages, 160, 90, sc.Board);
-            var back = Lesson.Load(Path.Combine(d, "bai.phantrang"), 160, 90);
-            Eq(1, back.Count, "tệp lưu: một trang"); Eq(1, back[0].Marks.Count, "tệp lưu: chỉ nét của bảng");
+            // the board's pages hold only the board's own marks
+            Eq(1, sc.BoardPages.Count, "trang bảng: một trang"); Eq(1, sc.BoardPages[0].Marks.Count, "trang bảng: chỉ nét của bảng");
             Check(sc.Book.Pages.All(p => !p.Marks.Contains(drawn)), "nét trên ảnh không vào bài");
             // out: the live screen at 100 %, the picture's memory back, its marks gone
             Check(sc.Unfreeze(), "thoát phóng");
@@ -2476,7 +2292,7 @@ static class T
         });
         Func<List<string>> allKeys = () =>
         {
-            var keys = new List<string> { "on", "start", "lesson.new", "lesson.spare", "export.png", "export.pdf", "image.add", "bar.compact", "bar.full", "bar.class",
+            var keys = new List<string> { "on", "start", "image.add", "bar.compact", "bar.full", "bar.class",
                 "zoom.screen", "zoom.wheel", "zoom.pan", "zoom.button", "zoom.pinch", StoreUpdate.CountCheck, StoreUpdate.CountInstall, StoreUpdate.CountStore,
                 "class.switch", "class.rename", "class.delete", "class.import", "class.add",
                 "undo", "redo", "clear", "color", "page.next", "page.prev", "more.open", "settings.try", "settings.open", "guide.open" };

@@ -156,14 +156,6 @@ namespace PhanTrang
                         g.DrawLines(pen, new[] { P(3, 19), P(3, 5), P(9, 5), P(11, 7.5f), P(19, 7.5f), P(19, 10) });
                         g.DrawPolygon(pen, new[] { P(3, 19), P(6.5f, 11), P(22, 11), P(18.5f, 19) });
                         break;
-                    case "pdf":
-                        // a sheet with a folded corner and a red "PDF" band across it
-                        g.DrawLines(pen, new[] { P(14, 3), P(5, 3), P(5, 21), P(19, 21), P(19, 8), P(14, 3), P(14, 8), P(19, 8) });
-                        using (var band = new SolidBrush(onDark ? col : Theme.Red)) g.FillRectangle(band, r.Left + 2 * u, r.Top + 11.5f * u, 15 * u, 6.5f * u);
-                        using (var f = Fonts.Get("uiBold", 5.2f * u)) using (var white = new SolidBrush(onDark ? Theme.Green : Color.White))
-                        using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                            g.DrawString("PDF", f, white, new RectangleF(r.Left + 2 * u, r.Top + 11.5f * u, 15 * u, 6.8f * u), sf);
-                        break;
                     case "save":
                         g.DrawPolygon(pen, new[] { P(4, 4), P(16.5f, 4), P(20, 7.5f), P(20, 20), P(4, 20) });
                         g.DrawLines(pen, new[] { P(8, 4), P(8, 9), P(15, 9), P(15, 4) });

@@ -348,7 +348,7 @@ namespace PhanTrang
         }
 
         /// <summary>
-        /// Called with the page being shown (null when none can be zoomed). Another page, a new lesson, the board
+        /// Called with the page being shown (null when none can be zoomed). Another page, the board
         /// switched off: back to 100 % (the zoom belongs to this look at this page and is never saved). True when it reset.
         /// </summary>
         public bool Follow(object page)

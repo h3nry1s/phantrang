@@ -12,7 +12,7 @@ namespace PhanTrang
     /// The running app: it waits in the tray, and while switched on it covers the toolbar's monitor with the
     /// see-through layer (other monitors keep the ordinary mouse), shows the toolbar, hides the Windows pointer behind its own, and turns clicks into chalk,
     /// ink, stamps and text. This part holds the on/off switch, the frame loop and the mouse handling; the toolbar,
-    /// lessons and tray live in the other TeacherApp files.
+    /// typing, pictures and tray live in the other TeacherApp files.
     /// </summary>
     sealed partial class TeacherApp : ApplicationContext
     {
@@ -282,7 +282,6 @@ namespace PhanTrang
         {
             if (!on) return;
             CloseTyping();
-            AutoSave();
             on = false;
             frames.Stop();
             Win32.timeEndPeriod(1);
@@ -347,7 +346,7 @@ namespace PhanTrang
             lastCounted[key] = Now;
         }
 
-        /// <summary>Another page, a new lesson, the board switched off: back to 100 %.</summary>
+        /// <summary>Another page, the board switched off: back to 100 %.</summary>
         void FollowPage()
         {
             if (zoom.Follow(on && Stage.Book.Zoomable ? Stage.Current : null)) Zoomed();

@@ -24,7 +24,6 @@ namespace PhanTrang
             new[] { "modes", "Bốn chế độ", "mode:write" },
             new[] { "type", "Gõ chữ & toán", "type" },
             new[] { "board", "Bảng & trang", "board" },
-            new[] { "lesson", "Bài giảng & xuất tệp", "newlesson" },
             new[] { "class", "Lớp học", "class" },
             new[] { "bangden", "Bảng Đen", "newlesson" },
             new[] { "keys", "Phím tắt", "keyboard" },
@@ -186,23 +185,10 @@ namespace PhanTrang
                     lead("Khi không có slide, mở bảng để viết như trên lớp.");
                     row("board", "Mở bảng", "Bấm nút Bảng hoặc nhấn " + board + ". Bấm ⌄ bên cạnh để đổi loại: xanh, đen, trắng, ô li, ô vuông, kẻ dòng.");
                     row("next", "Nhiều trang", "Bấm › để sang trang sau, + để thêm trang mới. Mỗi trang nhớ loại bảng riêng.");
+                    row("addimage", "Thêm ảnh vào trang", "Bấm Ảnh (thanh gọn: Thêm › Ảnh) → Thêm ảnh, chọn tệp rồi bấm vào chỗ muốn đặt (Esc để thôi).");
                     row("undo", "Lỡ tay", "Ctrl+Z hoặc nút Hoàn tác bỏ thao tác vừa làm, kể cả Xoá bảng. Ctrl+Y hoặc Thêm › Làm lại để làm lại.");
                     row("color:" + Catalog.Inks[0][2], "Màu mực, độ dày nét, kiểu chữ", "Chỉnh ngay khi dạy: nút Màu (màu mực và độ dày nét), ⌄ cạnh Bảng (loại bảng), khung gõ chữ (kiểu chữ, cỡ chữ). Phấn Trắng nhớ lựa chọn lần trước.");
                     tip("Trên bảng xanh và bảng đen, mực tối tự đổi thành phấn trắng để cuối lớp vẫn đọc rõ.");
-                    break;
-                case "lesson":
-                    h("Bài giảng & xuất tệp");
-                    lead("Soạn các trang bảng, rồi xuất ra PDF để in hoặc thành ảnh để gửi.");
-                    steps(new[]
-                    {
-                        "Bấm ⌄ cạnh nút Bảng → Bài giảng → Bài mới.",
-                        "Gõ chữ, vẽ, đóng dấu như lúc dạy. Bấm + để thêm trang.",
-                        "Bài giảng → Xuất PDF hoặc Xuất ảnh.",
-                    });
-                    row("pdf", "Xuất PDF", "Cả bài vào một tệp PDF để in hoặc gửi.");
-                    row("image", "Xuất ảnh", "Mỗi trang thành một ảnh PNG, tiện gửi cho học sinh ôn bài.");
-                    row("addimage", "Thêm ảnh vào trang", "Bài giảng → Thêm ảnh, chọn tệp rồi bấm vào chỗ muốn đặt (Esc để thôi).");
-                    tip("Các trang được xuất dưới dạng ảnh. Khi tắt Phấn Trắng, các trang được tự lưu: mở lại ở khay hệ thống → Bài giảng → Bài đang soạn dở.");
                     break;
                 case "class":
                     h("Lớp học");

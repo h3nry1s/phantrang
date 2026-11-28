@@ -171,8 +171,6 @@ namespace PhanTrang
         public string PageLabel { get { return (at + 1) + " / " + pages.Count; } }
         public bool OnFirst { get { return at == 0; } }
         public bool OnLast { get { return at == pages.Count - 1; } }
-        /// <summary>Something worth saving as a lesson is on the board pages.</summary>
-        public bool HasLesson { get { return pages.Any(p => p.Marks.Any(m => !m.Temporary)); } }
 
         public void Show(string board)
         {

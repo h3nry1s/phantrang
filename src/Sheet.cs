@@ -19,7 +19,7 @@ namespace PhanTrang
         public readonly List<Mark> Marks = new List<Mark>();
         /// <summary>Where the next typed line goes on this sheet.</summary>
         public PointF? Caret;
-        /// <summary>The board kind this page shows (each page of a prepared lesson keeps its own).</summary>
+        /// <summary>The board kind this page shows (each page keeps its own).</summary>
         public string Board;
 
         /// <summary>An edit that can be taken back and done again. Each returns false if it no longer applies.</summary>
@@ -130,7 +130,7 @@ namespace PhanTrang
 
         /// <summary>
         /// The scale and shift that carry a page drawn on an oldW x oldH screen onto a newW x newH one: sizes follow the
-        /// height and a different width is split evenly left and right, as when a lesson is opened (Lesson.Parse).
+        /// height and a different width is split evenly left and right.
         /// </summary>
         public static float RefitScale(int oldW, int oldH, int newW, int newH, out PointF shift)
         {

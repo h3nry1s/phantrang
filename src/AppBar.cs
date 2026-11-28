@@ -329,7 +329,6 @@ namespace PhanTrang
         {
             switch (choices)
             {
-                case "lesson": return "board";
                 case "tool:shape":
                 case "tool:image": return "extra";
                 default: return null;
@@ -448,10 +447,8 @@ namespace PhanTrang
                     inks.AddRange(Catalog.Widths.Select(w => Sized(Btn("width:" + w[0], "width:" + w[0], w[1], w[0] == Settings.PenWidth), 70)));
                     return inks;
                 case "board":
-                    // the six boards; switching the board off is the chip itself, lessons have their own small row
+                    // the six boards; switching the board off is the chip itself
                     var boards = Catalog.Boards.Skip(1).Select(b => Sized(Btn("board:" + b[0], "swatch:" + b[0], BoardShortName(b[0], b[1]), b[0] == Stage.Board), 72)).ToList();
-                    boards.Add(ToolButton.Line());
-                    boards.Add(new ToolButton { Id = "lesson", Icon = "newlesson", Label = "Bài giảng", Split = true, OpensMenu = true, Width = 96 });
                     return boards;
                 case "tool:image":
                     bool chosen = Stage.Pictures.Chosen != null;
@@ -463,15 +460,6 @@ namespace PhanTrang
                         new ToolButton { Id = "image:delete", Icon = "clear", Label = "Xoá ảnh", Width = 76, Off = !chosen },
                     };
                 case "class": return ClassChoices();
-                case "lesson":
-                    bool any = Stage.Book.HasLesson;
-                    return new List<ToolButton>
-                    {
-                        new ToolButton { Id = "lesson:new", Icon = "newlesson", Label = "Bài mới", Width = 76 },
-                        new ToolButton { Id = "image:add", Icon = "addimage", Label = "Thêm ảnh", Width = 80 },
-                        new ToolButton { Id = "lesson:pdf", Icon = "pdf", Label = "Xuất PDF", Width = 76, Off = !any, Tip = "Cả bài giảng thành một tệp PDF để in hoặc gửi" },
-                        new ToolButton { Id = "lesson:images", Icon = "image", Label = "Xuất ảnh", Width = 76, Off = !any },
-                    };
             }
             return new List<ToolButton>();
         }
@@ -578,11 +566,6 @@ namespace PhanTrang
                     return;
                 case "class": toolbar.CloseChoices(); ClassTool(arg); return;
                 case "zoom": ZoomButton(arg); return;
-                case "lesson":
-                    if (arg == "new") NewLesson();
-                    else if (arg == "pdf") ExportPdf();
-                    else if (arg == "images") ExportImages();
-                    return;
             }
             switch (id)
             {

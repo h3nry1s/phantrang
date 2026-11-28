@@ -18,7 +18,7 @@ Giấy phép OFL cho phép đóng gói phông cùng phần mềm, kể cả ph�
 
 ## Dữ liệu bản đồ
 
-Bản đồ trên trang giới thiệu (`site/img/ban-do-viet-nam.png`) và trong bài giảng mẫu đính kèm bản phát hành được vẽ từ dữ liệu ranh giới 34 tỉnh, thành phố:
+Bản đồ trên trang giới thiệu (`site/img/ban-do-viet-nam.png`) được vẽ từ dữ liệu ranh giới 34 tỉnh, thành phố:
 
 > Nguyễn Duy Liêm (2025). *Dữ liệu GIS Việt Nam*. https://github.com/nguyenduy1133/Free-GIS-Data
 

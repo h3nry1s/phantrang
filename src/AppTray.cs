@@ -139,7 +139,7 @@ namespace PhanTrang
             }
         }
 
-        /// <summary>The tray menu, kept short: on/off, the board and lessons, then settings, the guide and quit.</summary>
+        /// <summary>The tray menu, kept short: on/off, the board and the class, then settings, the guide and quit.</summary>
         void FillMenu()
         {
             Release(menu.Items);
@@ -160,7 +160,6 @@ namespace PhanTrang
             power.Font = Fonts.Get("uiSemi", 14 * k);
             menu.Items.Add(power);
             menu.Items.Add(Entry(on && Stage.Book.OnBoard ? "Đóng bảng" : "Mở bảng", ToggleBoard, "board", ShortcutText(Settings.BoardKey)));
-            menu.Items.Add(LessonMenu());
             menu.Items.Add(ClassMenu());
             if (on) menu.Items.Add(Entry(collapsed ? "Mở rộng thanh công cụ" : "Thu gọn thanh công cụ", ToggleCollapse, collapsed ? "expand" : "collapse"));
             if (on && Stage.HasInk) menu.Items.Add(Entry("Xoá hết nét", ClearInk, "clear", ShortcutText(Settings.ClearKey)));
@@ -174,31 +173,6 @@ namespace PhanTrang
             quit.ForeColor = Theme.Red;
             quit.Image = MenuIcon("exit", Theme.Red);
             menu.Items.Add(quit);
-        }
-
-        ToolStripMenuItem LessonMenu()
-        {
-            var lesson = Entry("Bài giảng", null, "newlesson");
-            lesson.DropDown.Renderer = menu.Renderer;
-            lesson.DropDown.Font = menu.Font;
-            var items = lesson.DropDownItems;
-            bool any = Stage.Book.HasLesson;
-            items.Add(Entry("Soạn bài mới", NewLesson, "newlesson"));
-            items.Add(Entry("Thêm ảnh vào trang…", AddImage, "addimage"));
-            var pdf = Entry("Xuất thành PDF…", ExportPdf, "pdf"); pdf.Enabled = any; items.Add(pdf);
-            var export = Entry("Xuất các trang thành ảnh…", ExportImages, "image"); export.Enabled = any; items.Add(export);
-
-            // spare copies Phấn Trắng saved by itself (when switched off, or before a new lesson)
-            bool spare = File.Exists(Lesson.AutoSavePath);
-            var earlier = Lesson.OlderAutoSaves().Take(3).ToList();
-            if (spare || earlier.Count > 0)
-            {
-                items.Add(new ToolStripSeparator());
-                items.Add(Heading("Bản tự lưu", "uiBold", 12, Theme.Green, Padding.Empty));
-            }
-            if (spare) items.Add(Entry("Bài đang soạn dở", () => OpenSpare(Lesson.AutoSavePath)));
-            foreach (var e in earlier) { string p = e.Key; items.Add(Entry("Bản tự lưu " + e.Value.ToString("dd/MM HH:mm"), () => OpenSpare(p))); }
-            return lesson;
         }
 
         // ---- windows ----
@@ -250,7 +224,6 @@ namespace PhanTrang
 
         void Quit()
         {
-            AutoSave();
             TurnOffSafely();
             Usage.Flush();
             gate.Stop();

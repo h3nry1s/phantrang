@@ -10,10 +10,9 @@ namespace PhanTrang
     /// <summary>A picture placed on a board sheet (a diagram, a photo of the textbook…). It can be moved, turned and resized.</summary>
     public class PictureMark : Mark
     {
-        public const int MaxSide = 1600;                 // pixels kept: plenty for a projector, keeps lessons small
+        public const int MaxSide = 1600;                 // pixels kept: plenty for a projector, keeps memory small
         public const long MaxFileBytes = 30L << 20;      // refuse bigger files outright
         public Bitmap Img;
-        public byte[] Data;                              // the encoded picture, as stored in the lesson file
         PointF center;
         SizeF size;
         float angle;                                     // degrees, clockwise
@@ -106,19 +105,16 @@ namespace PhanTrang
         }
 
         /// <summary>
-        /// Decodes untrusted bytes (a file the teacher picked, or a lesson someone sent). Only PNG, JPEG, BMP and GIF are
+        /// Decodes untrusted bytes (a file the teacher picked). Only PNG, JPEG, BMP and GIF are
         /// accepted, by their signature rather than their name. The pixels are redrawn into a fresh bitmap no larger
-        /// than MaxSide and re-encoded, which also drops camera metadata such as GPS position.
-        /// fromLesson: the bytes come from a saved lesson, i.e. they were cleaned when first added. If they need no
-        /// shrinking they are kept as they are, so opening and saving a lesson again and again never wears a photo down.
+        /// than MaxSide, which also drops camera metadata such as GPS position.
         /// </summary>
-        public static PictureMark FromBytes(byte[] bytes, bool fromLesson = false)
+        public static PictureMark FromBytes(byte[] bytes)
         {
             if (bytes == null || bytes.Length < 8 || bytes.Length > MaxFileBytes) throw new InvalidDataException("Ảnh quá lớn hoặc bị hỏng.");
             var kind = Sniff(bytes);
             if (kind == Kind.None) throw new InvalidDataException("Chỉ nhận ảnh PNG, JPG, BMP hoặc GIF.");
             Bitmap clean;
-            bool shrunk;
             try
             {
                 using (var ms = new MemoryStream(bytes))
@@ -126,7 +122,6 @@ namespace PhanTrang
                 {
                     if (src.Width < 1 || src.Height < 1 || (long)src.Width * src.Height > 120000000L) throw new InvalidDataException("Ảnh có kích thước không hợp lệ.");
                     double k = Math.Min(1.0, MaxSide / (double)Math.Max(src.Width, src.Height));
-                    shrunk = k < 1;
                     int w = Math.Max(1, (int)Math.Round(src.Width * k)), h = Math.Max(1, (int)Math.Round(src.Height * k));
                     clean = new Bitmap(w, h, PixelFormat.Format32bppArgb);
                     using (var g = Graphics.FromImage(clean))
@@ -139,27 +134,7 @@ namespace PhanTrang
             }
             catch (InvalidDataException) { throw; }
             catch (Exception e) { throw new InvalidDataException("Không đọc được ảnh này.", e); }
-            bool keep = fromLesson && !shrunk && (kind == Kind.Png || kind == Kind.Jpeg);
-            return new PictureMark { Img = clean, Data = keep ? (byte[])bytes.Clone() : Encode(clean, kind == Kind.Png || kind == Kind.Gif) };
-        }
-
-        /// <summary>Photos as JPEG (small), pictures that may be transparent as PNG.</summary>
-        static byte[] Encode(Bitmap b, bool keepAlpha)
-        {
-            using (var ms = new MemoryStream())
-            {
-                if (keepAlpha) b.Save(ms, ImageFormat.Png);
-                else
-                {
-                    var jpeg = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
-                    using (var q = new EncoderParameters(1))
-                    {
-                        q.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 88L);
-                        b.Save(ms, jpeg, q);
-                    }
-                }
-                return ms.ToArray();
-            }
+            return new PictureMark { Img = clean };
         }
     }
 }

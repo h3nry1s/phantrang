@@ -17,7 +17,7 @@ namespace PhanTrang
         public double Done = -1;
         public float Alpha = 1;
         public RectangleF Bounds;
-        /// <summary>"Vẽ tạm": disappears by itself and never enters the undo history or a saved lesson.</summary>
+        /// <summary>"Vẽ tạm": disappears by itself and never enters the undo history.</summary>
         public bool Temporary;
 
         public bool Finished { get { return Done >= 0; } }
@@ -30,7 +30,7 @@ namespace PhanTrang
         /// <summary>
         /// Scales the mark about (0, 0) by k, then moves it by shift: every point p becomes p * k + shift, and line
         /// widths and sizes are multiplied by k. Bounds are worked out again. Used when the board moves to a screen
-        /// of another size, so the page keeps its look (the same mapping as opening a lesson there).
+        /// of another size, so the page keeps its look.
         /// </summary>
         public abstract void Rescale(float k, PointF shift);
     }
