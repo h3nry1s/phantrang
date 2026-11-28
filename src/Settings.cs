@@ -282,6 +282,12 @@ namespace PhanTrang
         /// </summary>
         public static bool ClassPanelOpen { get { return Flag("classPanel", false); } set { Put("classPanel", value ? "1" : "0", false); } }
         public static string ClassPanelSide { get { return OneOf("classPanelSide", "left", new[] { "left", "right" }); } set { Put("classPanelSide", value == "right" ? "right" : "left", false); } }
+        /// <summary>
+        /// Where the teacher dropped the panel (YC-034): "" docked at its side, else its top left corner as fractions of the
+        /// work area ("0.3,0.2"), on the monitor kept in <see cref="ClassPanelScreen"/> ("" = the toolbar's).
+        /// </summary>
+        public static string ClassPanelPlace { get { return Text("classPanelPlace", ""); } set { Put("classPanelPlace", value ?? "", false); } }
+        public static string ClassPanelScreen { get { return Text("classPanelScreen", ""); } set { Put("classPanelScreen", value ?? "", false); } }
 
         /// <summary>The typing panel's place (fraction of the work area for its top left corner; negative = automatic) and size.</summary>
         public static double TypePanelX { get { return Number("typeX", -1, -1, 1); } set { Put("typeX", value.ToString("0.####", CultureInfo.InvariantCulture), false); } }

@@ -798,6 +798,7 @@ namespace PhanTrang
         /// </summary>
         void FollowPanel(POINT p)
         {
+            panel.Drag();   // dragged by its title or tab (YC-034)
             if (toolbar.HasMonitor) panel.Follow(toolbar.Monitor, toolbar.ScreenTray);
             bool wanted = on && !collapsed;
             if (wanted != panel.Active) { if (wanted) panel.Show(); else panel.Hide(); }

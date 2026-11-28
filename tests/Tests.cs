@@ -667,6 +667,7 @@ static class T
                 if (id.StartsWith("class:")) lit.Add(id.Substring(6));   // the card opens
                 panel.Rebuild();
             };
+            Settings.Dir = Path.Combine(Tmp, "khung-bam"); Directory.CreateDirectory(Settings.Dir); Settings.Load();   // no remembered place of the panel
             var screen = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1032), Scale = 1 };
             panel.Follow(screen, new Rectangle(240, 950, 1440, 72));
             panel.Rebuild();
@@ -697,7 +698,7 @@ static class T
                 press(PanelLayout.Expand);
                 Check(open && !panel.ScreenBoxOf("class:picker").IsEmpty, "bấm ô thu: khung mở lại");
             }
-            finally { glass.DestroyHandle(); }
+            finally { glass.DestroyHandle(); Settings.Dir = null; Settings.Load(); }
         });
         Console.WriteLine("\nMenu khay mở lại nhiều lần vẫn bấm được (YC-035)");
         Run("mở menu lần hai cùng cỡ chữ: phông đang dùng không bị giải phóng, đo chữ và thêm mục không lỗi", () =>
@@ -1389,6 +1390,93 @@ static class T
             Eq("right", Settings.ClassPanelSide, "nhớ bên phải");
             Settings.ClassPanelSide = "giua";
             Eq("left", Settings.ClassPanelSide, "giá trị lạ: bên trái");
+        }));
+        Console.WriteLine("\nLớp học: kéo khung tự do, sang phải, bám mép (YC-034)");
+        Run("kéo khung: giữ cả khung trong vùng làm việc của màn hình dưới chuột", () =>
+        {
+            var work = new RECT(0, 0, 1920, 1032);
+            var s = new Size(244, 600);
+            Eq(new Point(300, 200), PanelLayout.ClampInto(work, new Point(300, 200), s), "giữa màn: để nguyên");
+            Eq(new Point(0, 0), PanelLayout.ClampInto(work, new Point(-80, -50), s), "quá mép trái, trên");
+            Eq(new Point(1920 - 244, 1032 - 600), PanelLayout.ClampInto(work, new Point(1900, 1000), s), "quá mép phải, dưới");
+            var second = new RECT(-2880, 0, 0, 1548);   // a monitor left of the main one
+            Eq(new Point(-2880, 100), PanelLayout.ClampInto(second, new Point(-3000, 100), s), "màn thứ hai: mép trái của nó");
+        });
+        Run("thả gần mép trái/phải (≤ 24 px) thì bám mép; chỗ khác thì nằm tự do, bên gần hơn là bên thu khung", () =>
+        {
+            var work = new RECT(0, 0, 1920, 1032);
+            string side, place;
+            Eq("left", PanelLayout.Snap(work, new Rectangle(20, 300, 244, 600), 1), "cách mép trái 20 px");
+            Eq("right", PanelLayout.Snap(work, new Rectangle(1920 - 244 - 24, 300, 244, 600), 1), "cách mép phải 24 px");
+            Eq(null, PanelLayout.Snap(work, new Rectangle(40, 300, 244, 600), 1), "cách mép trái 40 px: tự do");
+            Eq("left", PanelLayout.Snap(work, new Rectangle(55, 300, 244, 600), 2.5), "cỡ 2,5: vùng bám 60 px");
+            PanelLayout.Drop(work, new Rectangle(1910 - 244, 100, 244, 600), true, "", 1, out side, out place);
+            Eq("right", side, "bám phải"); Eq("", place, "bám mép: không lưu chỗ");
+            PanelLayout.Drop(work, new Rectangle(830, 216, 244, 600), true, "", 1, out side, out place);
+            Eq("left", side, "giữa hơi lệch trái: thu về trái");
+            Eq("0.4323,0.2093", place, "tự do: chỗ theo tỉ lệ vùng làm việc");
+            PanelLayout.Drop(work, new Rectangle(1200, 216, 244, 600), true, "", 1, out side, out place);
+            Eq("right", side, "nửa phải: thu về phải");
+            // the folded tab: only its side (and the height of a floating panel) change
+            PanelLayout.Drop(work, new Rectangle(1700, 400, 40, 104), false, "", 1, out side, out place);
+            Eq("right", side, "ô thu kéo sang phải"); Eq("", place, "khung bám mép vẫn bám mép");
+            PanelLayout.Drop(work, new Rectangle(100, 516, 40, 104), false, "0.5,0.1", 1, out side, out place);
+            Eq("left", side, "ô thu kéo sang trái"); Eq("0.5,0.5", place, "khung tự do: giữ chiều ngang, theo chiều cao mới");
+        });
+        Run("thu khung về mép gần nhất: ô thu nằm sát mép đó, ở chiều cao của khung tự do; khung tự do tránh thanh công cụ", () =>
+        {
+            var screen = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1032), Scale = 1 };
+            var tab = PanelLayout.TabSize(1);
+            var s = new Size(PanelLayout.Width(1), 600);
+            var right = new PanelSpot { Screen = screen, Right = true };
+            Eq(1920 - PanelLayout.Margin(true, 1) - s.Width, PanelLayout.Locate(right, s, true, Rectangle.Empty, 1).X, "bám phải, mở");
+            Eq(1920 - tab.Width, PanelLayout.Locate(right, tab, false, Rectangle.Empty, 1).X, "bám phải, thu: ô sát mép phải");
+            var free = new PanelSpot { Screen = screen, Floating = true, Fx = 0.5, Fy = 0.25, Right = true };
+            Eq(new Point(960, 258), PanelLayout.Locate(free, s, true, Rectangle.Empty, 1), "tự do: đúng chỗ đã thả");
+            Eq(new Point(1920 - tab.Width, 258), PanelLayout.Locate(free, tab, false, Rectangle.Empty, 1), "tự do, thu: ô ở mép phải, cùng chiều cao");
+            free.Right = false;
+            Eq(new Point(0, 258), PanelLayout.Locate(free, tab, false, Rectangle.Empty, 1), "gần trái: ô ở mép trái");
+            var low = new PanelSpot { Screen = screen, Floating = true, Fx = 0.4, Fy = 0.5, Right = false };
+            var tray = new Rectangle(240, 950, 1440, 72);
+            var p = PanelLayout.Locate(low, s, true, tray, 1);
+            Check(p.Y + s.Height <= tray.Top - 10, "khung tự do không đè thanh: " + p.Y);
+            var edge = new PanelSpot { Screen = screen, Floating = true, Fx = 1, Fy = 1 };
+            p = PanelLayout.Locate(edge, s, true, Rectangle.Empty, 1);
+            Check(p.X + s.Width <= 1920 && p.Y + s.Height <= 1032, "chỗ ở góc: vẫn cả khung trong màn");
+        });
+        Run("nhớ chỗ khung: màn hình còn (đổi độ phân giải) giữ chỗ theo tỉ lệ; màn hình đã rút về bám trái trên màn của thanh", () =>
+        {
+            var main = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1032), Scale = 1 };
+            var side2 = new ScreenInfo { Bounds = new RECT(1920, 0, 4480, 1440), Work = new RECT(1920, 0, 4480, 1392), Scale = 1.25 };
+            var both = new List<ScreenInfo> { main, side2 };
+            Func<int, int, ScreenInfo> at = (x, y) => BarPlace.Nearest(both, x, y);
+            var r = PanelLayout.Resolve("", "", "left", main, at);
+            Check(!r.Floating && !r.Right && !r.Fallback && r.Screen.Bounds.SameAs(main.Bounds), "chưa kéo: bám trái trên màn của thanh");
+            r = PanelLayout.Resolve(BarPlace.Key(side2.Bounds), "0.25,0.5", "right", main, at);
+            Check(r.Floating && r.Right && r.Screen.Bounds.SameAs(side2.Bounds), "màn thứ hai, tự do");
+            Eq(0.25, r.Fx, "giữ tỉ lệ ngang"); Eq(0.5, r.Fy, "giữ tỉ lệ dọc");
+            Eq(new Point(1920 + 640, 696), PanelLayout.Locate(r, new Size(300, 600), true, Rectangle.Empty, 1.25), "chỗ trên màn thứ hai");
+            // the same monitor at another resolution: still found (its middle is inside), the place follows as fractions
+            r = PanelLayout.Resolve(BarPlace.Key(new RECT(1920, 0, 3840, 1080)), "0.25,0.5", "right", main, at);
+            Check(r.Floating && r.Screen.Bounds.SameAs(side2.Bounds), "đổi độ phân giải: vẫn màn đó");
+            // unplugged: the remembered middle is on no monitor any more
+            var only = new List<ScreenInfo> { main };
+            r = PanelLayout.Resolve(BarPlace.Key(side2.Bounds), "0.25,0.5", "right", main, (x, y) => BarPlace.Nearest(only, x, y));
+            Check(r.Fallback && !r.Floating && !r.Right && r.Screen.Bounds.SameAs(main.Bounds), "màn đã rút: bám trái trên màn của thanh");
+            r = PanelLayout.Resolve("hỏng", "abc", "right", main, at);
+            Check(!r.Floating && r.Right && r.Screen.Bounds.SameAs(main.Bounds), "giá trị hỏng: bám mép đã chọn trên màn của thanh");
+            double fx, fy;
+            Check(!PanelLayout.TryPlace("1.5,0.2", out fx, out fy) && !PanelLayout.TryPlace("0.2", out fx, out fy) && !PanelLayout.TryPlace("NaN,0", out fx, out fy), "chỗ ngoài khoảng 0–1: bỏ");
+        });
+        Run("chỗ khung, màn hình của khung lưu trong caidat.ini", () => inClassFolder("khung-cho", () =>
+        {
+            Eq("", Settings.ClassPanelPlace, "mặc định bám mép");
+            Eq("", Settings.ClassPanelScreen, "mặc định màn của thanh");
+            Settings.ClassPanelPlace = "0.3,0.2";
+            Settings.ClassPanelScreen = "1920,0,4480,1440";
+            Settings.Load();
+            Eq("0.3,0.2", Settings.ClassPanelPlace, "nhớ chỗ");
+            Eq("1920,0,4480,1440", Settings.ClassPanelScreen, "nhớ màn hình");
         }));
         Run("huy hiệu đếm ngược trên «Lớp học»: mm:ss khi đang đếm, không có khi không đếm", () =>
         {

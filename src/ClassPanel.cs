@@ -227,11 +227,144 @@ namespace PhanTrang
             if (need <= room || need <= 0 || room <= 0) return k;
             return Math.Max(k / 2, k * room / need);
         }
+
+        // ---- moving the panel (YC-034): docked at an edge, or floating where the teacher dropped it ----
+
+        static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        /// <summary>A drop this close to the left or right edge of the work area docks the panel there.</summary>
+        public const int SnapPx = 24;
+
+        /// <summary>The panel's whole box kept inside the work area (the work area wins when the panel is bigger).</summary>
+        public static Point ClampInto(RECT work, Point p, Size s)
+        {
+            int x = Math.Max(work.Left, Math.Min(work.Right - s.Width, p.X));
+            int y = Math.Max(work.Top, Math.Min(work.Bottom - s.Height, p.Y));
+            return new Point(x, y);
+        }
+
+        /// <summary>"left" or "right" when a box dropped there is within <see cref="SnapPx"/> (× k) of that edge, else null (it floats).</summary>
+        public static string Snap(RECT work, Rectangle dropped, double k)
+        {
+            int snap = Px(SnapPx, k);
+            bool left = dropped.Left - work.Left <= snap, right = work.Right - dropped.Right <= snap;
+            if (left && right) return NearestSide(work, dropped);
+            return left ? "left" : right ? "right" : null;
+        }
+
+        /// <summary>The edge nearer to the box's middle: the side its tab goes to when it is folded.</summary>
+        public static string NearestSide(RECT work, Rectangle r)
+        {
+            return r.Left + r.Width / 2 >= work.Left + work.Width / 2 ? "right" : "left";
+        }
+
+        /// <summary>A floating place for the settings: the top left corner as fractions of the work area, "0.25,0.4".</summary>
+        public static string PlaceKey(RECT work, Point p)
+        {
+            double fx = work.Width > 0 ? (p.X - work.Left) / (double)work.Width : 0, fy = work.Height > 0 ? (p.Y - work.Top) / (double)work.Height : 0;
+            return Math.Max(0, Math.Min(1, fx)).ToString("0.####", Inv) + "," + Math.Max(0, Math.Min(1, fy)).ToString("0.####", Inv);
+        }
+
+        /// <summary>Reads a floating place; false for "" (docked) or anything unreadable.</summary>
+        public static bool TryPlace(string key, out double fx, out double fy)
+        {
+            fx = fy = 0;
+            if (string.IsNullOrEmpty(key)) return false;
+            var parts = key.Split(',');
+            if (parts.Length != 2) return false;
+            if (!double.TryParse(parts[0], System.Globalization.NumberStyles.Float, Inv, out fx) || !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, Inv, out fy)) return false;
+            if (double.IsNaN(fx) || double.IsNaN(fy) || fx < 0 || fx > 1 || fy < 0 || fy > 1) { fx = fy = 0; return false; }
+            return true;
+        }
+
+        /// <summary>
+        /// Where the panel belongs, from the settings: on its remembered monitor (the toolbar's when none is remembered),
+        /// docked at a side or floating at a place. A remembered monitor that is gone (unplugged) gives the safe default:
+        /// docked left on the toolbar's monitor. The same monitor at another resolution keeps the place (as fractions).
+        /// </summary>
+        public static PanelSpot Resolve(string screenKey, string place, string side, ScreenInfo barScreen, Func<int, int, ScreenInfo> at)
+        {
+            var spot = new PanelSpot { Screen = barScreen, Right = side == "right" };
+            RECT saved;
+            if (BarPlace.TryParse(screenKey, out saved) && at != null)
+            {
+                int cx = saved.Left + saved.Width / 2, cy = saved.Top + saved.Height / 2;
+                var s = at(cx, cy);
+                if (!s.Bounds.Contains(cx, cy)) return new PanelSpot { Screen = barScreen, Fallback = true };   // its monitor is gone
+                spot.Screen = s;
+            }
+            double fx, fy;
+            if (TryPlace(place, out fx, out fy)) { spot.Floating = true; spot.Fx = fx; spot.Fy = fy; }
+            return spot;
+        }
+
+        /// <summary>
+        /// Where the panel (or its tab) goes for a spot: docked as <see cref="Place"/>; floating at its fractions, out
+        /// of the bar's way (above it, or below when there is more room there), inside the work area. The tab of a
+        /// floating panel sits on its nearest edge at the panel's height.
+        /// </summary>
+        public static Point Locate(PanelSpot spot, Size size, bool open, Rectangle bar, double k)
+        {
+            var work = spot.Screen.Work;
+            if (!spot.Floating) return Place(work, size, spot.Right, open, bar, k);
+            int x = work.Left + (int)Math.Round(spot.Fx * work.Width), y = work.Top + (int)Math.Round(spot.Fy * work.Height);
+            if (!open) x = spot.Right ? work.Right - size.Width : work.Left;
+            var p = ClampInto(work, new Point(x, y), size);
+            var box = new Rectangle(p, size);
+            int gap = Px(10, k);
+            if (!bar.IsEmpty && box.IntersectsWith(Rectangle.Inflate(bar, gap, gap)))
+            {
+                int above = bar.Top - gap - work.Top, below = work.Bottom - bar.Bottom - gap;
+                p.Y = above >= size.Height || above >= below ? bar.Top - gap - size.Height : bar.Bottom + gap;
+                p = ClampInto(work, p, size);
+            }
+            return p;
+        }
+
+        /// <summary>The height a floating panel may take: the work area less the margins.</summary>
+        public static int FloatRoom(RECT work, double k) { return work.Height - 2 * Margin(true, k); }
+
+        /// <summary>
+        /// The settings after a drop at 'dropped' on 'work': near an edge the panel docks there (place ""), elsewhere it
+        /// floats at the drop (place = fractions) and its side becomes the nearer edge, where «« folds it. A dropped tab
+        /// (folded) only changes the side, and the height of a floating panel.
+        /// </summary>
+        public static void Drop(RECT work, Rectangle dropped, bool open, string placeBefore, double k, out string side, out string place)
+        {
+            if (!open)
+            {
+                side = NearestSide(work, dropped);
+                double fx, fy;
+                place = TryPlace(placeBefore, out fx, out fy)
+                    ? fx.ToString("0.####", Inv) + "," + PlaceKey(work, dropped.Location).Split(',')[1]
+                    : "";
+                return;
+            }
+            string snap = Snap(work, dropped, k);
+            side = snap ?? NearestSide(work, dropped);
+            place = snap != null ? "" : PlaceKey(work, dropped.Location);
+        }
+    }
+
+    /// <summary>Where the panel is: its monitor, docked at a side or floating at fractions of the work area.</summary>
+    public sealed class PanelSpot
+    {
+        public ScreenInfo Screen;
+        public bool Right, Floating;
+        public double Fx, Fy;
+        /// <summary>The remembered monitor was gone: docked left on the toolbar's monitor.</summary>
+        public bool Fallback;
+
+        public bool SameAs(PanelSpot o)
+        {
+            return o != null && BarPlace.Same(Screen, o.Screen) && Right == o.Right && Floating == o.Floating && Fx == o.Fx && Fy == o.Fy;
+        }
     }
 
     /// <summary>
     /// The «Lớp học» panel on the screen: a layered window like the toolbar (never takes focus, the Windows arrow over
-    /// it, above the board), on the toolbar's monitor, sized like the toolbar (DPI × Cài đặt › cỡ thanh).
+    /// it, above the board), sized like the toolbar (DPI × Cài đặt › cỡ thanh). Docked at an edge of the toolbar's
+    /// monitor by default; the teacher drags it by its title (or its tab) anywhere, onto another monitor too (YC-034).
     /// </summary>
     public sealed class ClassPanel
     {
@@ -246,10 +379,22 @@ namespace PhanTrang
         Size size;
         Point at;
         double k = 1;
-        ScreenInfo monitor;
-        bool hasMonitor, active, onScreen;
+        PanelSpot spot;                          // its monitor, docked or floating (from the settings)
+        ScreenInfo barScreen;                    // the toolbar's monitor and the bar on it
+        bool hasBar, active, onScreen;
         Rectangle bar;
         string hover, down;
+
+        // dragging by the title or the tab
+        bool dragging, dragMoved;
+        POINT dragFrom;
+        Point dragBase;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetCapture(IntPtr hwnd);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        static bool LeftButtonDown { get { return Win32.KeyDown(GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 0x02 : 0x01); } }
+        const int IdcSizeAll = 32646;
 
         static readonly StringFormat Typo = TypoFormat();
         static StringFormat TypoFormat() { var f = (StringFormat)StringFormat.GenericTypographic.Clone(); f.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap; return f; }
@@ -260,19 +405,38 @@ namespace PhanTrang
             {
                 long lp = m.LParam.ToInt64();
                 int x = (short)(lp & 0xFFFF), y = (short)((lp >> 16) & 0xFFFF);
-                if (m.Msg == Win32.Wm.LButtonDown) down = IdAt(x, y);
+                if (m.Msg == Win32.Wm.LButtonDown)
+                {
+                    down = IdAt(x, y);
+                    if (OnGrip(x, y)) StartDrag();
+                }
                 else if (m.Msg == Win32.Wm.LButtonUp)
                 {
-                    string id = IdAt(x, y);
-                    bool same = id != null && id == down;
+                    string id = IdAt(x, y), was = down;
                     down = null;
-                    if (same && Pressed != null) Pressed(id);
+                    if (dragging)
+                    {
+                        bool moved = dragMoved;
+                        EndDrag();
+                        if (moved) return;   // a move, not a press (the tab opens only on a click)
+                    }
+                    if (id != null && id == was && Pressed != null) Pressed(id);
                 }
+            };
+            // the four-way arrow over the title and the tab, where the panel is grabbed; the usual arrow elsewhere
+            glass.Handles = m =>
+            {
+                if (m.Msg != Win32.Wm.SetCursor || ((int)(long)m.LParam & 0xFFFF) != Win32.HitClient) return false;
+                var p = Win32.CursorPos();
+                if (!dragging && !OnGrip(p.X - at.X, p.Y - at.Y)) return false;
+                Win32.SetCursor(Win32.LoadCursor(IntPtr.Zero, new IntPtr(IdcSizeAll)));
+                return true;
             };
         }
 
         public bool Active { get { return active; } }
         public double Scale { get { return k; } }
+        public bool Dragging { get { return dragging; } }
 
         /// <summary>The panel on the screen (empty while hidden).</summary>
         public Rectangle ScreenBox { get { return active && onScreen ? new Rectangle(at, size) : Rectangle.Empty; } }
@@ -290,16 +454,28 @@ namespace PhanTrang
             return it == null ? null : it.Id;
         }
 
-        /// <summary>
-        /// Keeps the panel on the toolbar's monitor, clear of the bar (called every frame; only a change of monitor,
-        /// scale or the bar's place lays it out again).
-        /// </summary>
-        public void Follow(ScreenInfo screen, Rectangle barOnScreen)
+        /// <summary>Where the panel is grabbed to move it: its title (not ««), or the whole tab when folded.</summary>
+        bool OnGrip(int x, int y)
         {
-            if (hasMonitor && screen.Bounds.SameAs(monitor.Bounds) && screen.Work.SameAs(monitor.Work) && Math.Abs(screen.Scale - monitor.Scale) < 0.01 && barOnScreen == bar) return;
-            monitor = screen;
-            hasMonitor = true;
+            if (last == null) return false;
+            if (!last.Open) return new Rectangle(Point.Empty, size).Contains(x, y);
+            var title = items.FirstOrDefault(i => i.Kind == "title");
+            return title != null && title.Box.Contains(x, y) && IdAt(x, y) == null;
+        }
+
+        /// <summary>
+        /// Keeps the panel where the settings put it (its monitor, docked or floating), clear of the bar when they share a
+        /// monitor (called every frame; only a change lays it out again).
+        /// </summary>
+        public void Follow(ScreenInfo toolbarScreen, Rectangle barOnScreen)
+        {
+            if (dragging) return;
+            var now = PanelLayout.Resolve(Settings.ClassPanelScreen, Settings.ClassPanelPlace, Settings.ClassPanelSide, toolbarScreen, Win32.ScreenAt);
+            if (now.SameAs(spot) && hasBar && BarPlace.Same(toolbarScreen, barScreen) && barOnScreen == bar) return;
+            spot = now;
+            barScreen = toolbarScreen;
             bar = barOnScreen;
+            hasBar = true;
             if (!active) return;
             if (last == null) { Rebuild(); return; }
             Layout();   // only the place or the scale changed: the classes are not read again (the bar may be moving)
@@ -309,7 +485,7 @@ namespace PhanTrang
         /// <summary>Reads the app again (classes, what is out, open or folded) and lays everything out.</summary>
         public void Rebuild()
         {
-            if (State == null || !hasMonitor) return;
+            if (State == null || spot == null) return;
             last = State();
             Layout();
             Repaint();
@@ -317,13 +493,16 @@ namespace PhanTrang
 
         void Layout()
         {
-            double want = monitor.Scale * Settings.ToolbarSizeFactor;
-            k = want;
+            last.Right = spot.Right;   // the side it docks or folds to (left when its monitor is gone)
+            var work = spot.Screen.Work;
+            // the bar matters only on the panel's own monitor
+            var near = hasBar && spot.Screen.Bounds.SameAs(barScreen.Bounds) ? bar : Rectangle.Empty;
+            k = spot.Screen.Scale * Settings.ToolbarSizeFactor;
             items = PanelLayout.Arrange(last, k, out size);
-            int room = PanelLayout.Room(monitor.Work, size.Width, last.Right, last.Open, bar, k);
+            int room = spot.Floating ? PanelLayout.FloatRoom(work, k) : PanelLayout.Room(work, size.Width, spot.Right, last.Open, near, k);
             double fit = PanelLayout.Fit(k, size.Height, room);
             if (fit < k) { k = fit; items = PanelLayout.Arrange(last, k, out size); }
-            at = PanelLayout.Place(monitor.Work, size, last.Right, last.Open, bar, k);
+            at = PanelLayout.Locate(spot, size, last.Open, near, k);
             if (hover != null && !items.Any(i => i.Id == hover)) hover = null;
             if (buf == null || buf.W != size.Width || buf.H != size.Height)
             {
@@ -343,9 +522,68 @@ namespace PhanTrang
 
         public void Hide()
         {
+            if (dragging) { dragging = false; ReleaseCapture(); }
             active = false;
             hover = down = null;
             if (onScreen) { glass.Hide(); onScreen = false; }
+        }
+
+        // ---- moving (YC-034): like the toolbar's grip ----
+
+        void StartDrag()
+        {
+            if (!active || buf == null) return;
+            dragging = true;
+            dragMoved = false;
+            dragFrom = Win32.CursorPos();
+            dragBase = at;
+            SetCapture(glass.Handle);   // the release comes back here even if the mouse is off the panel by then
+        }
+
+        /// <summary>Follows the mouse while dragging (called every frame): held inside the monitor under the mouse.</summary>
+        public void Drag()
+        {
+            if (!dragging || buf == null) return;
+            if (!LeftButtonDown) { EndDrag(); return; }   // the release went somewhere else
+            var p = Win32.CursorPos();
+            int dx = p.X - dragFrom.X, dy = p.Y - dragFrom.Y;
+            if (!dragMoved && dx * dx + dy * dy < 9) return;
+            dragMoved = true;
+            var under = Win32.ScreenAt(p.X, p.Y).Work;
+            var to = PanelLayout.ClampInto(under, new Point(dragBase.X + dx, dragBase.Y + dy), size);
+            if (to == at) return;
+            at = to;
+            Present();
+        }
+
+        /// <summary>
+        /// Lets go: near the left or right edge the panel docks there, elsewhere it floats where dropped (a tab goes to the
+        /// nearer edge); the monitor under the mouse becomes its own, redrawn at that monitor's scale. All remembered.
+        /// </summary>
+        public void EndDrag()
+        {
+            if (!dragging) return;
+            dragging = false;
+            ReleaseCapture();
+            if (!dragMoved) return;
+            var p = Win32.CursorPos();
+            var target = Win32.ScreenAt(p.X, p.Y);
+            var dropped = new Rectangle(at, size);
+            double newK = target.Scale * Settings.ToolbarSizeFactor;
+            if (!BarPlace.Same(target, spot.Screen) && k > 0 && Math.Abs(newK - k) > 0.001)
+            {
+                // drawn again at the new monitor's size, the grabbed point staying under the mouse
+                var grown = new Size((int)Math.Round(size.Width * newK / k), (int)Math.Round(size.Height * newK / k));
+                var corner = new Point(BarPlace.Regrip(p.X, at.X, k, newK), BarPlace.Regrip(p.Y, at.Y, k, newK));
+                dropped = new Rectangle(PanelLayout.ClampInto(target.Work, corner, grown), grown);
+            }
+            string side, place;
+            PanelLayout.Drop(target.Work, dropped, last != null && last.Open, Settings.ClassPanelPlace, newK, out side, out place);
+            Settings.ClassPanelScreen = BarPlace.Key(target.Bounds);
+            Settings.ClassPanelSide = side;
+            Settings.ClassPanelPlace = place;
+            spot = PanelLayout.Resolve(Settings.ClassPanelScreen, place, side, barScreen, Win32.ScreenAt);
+            if (active && last != null) { Layout(); Repaint(); }
         }
 
         public void Raise() { if (onScreen) glass.Raise(); }
@@ -569,29 +807,33 @@ namespace PhanTrang
 
         /// <summary>
         /// Self-test: the panel drawn at 'scale' on a board-green monitor of 1920 × 1080 points, straight from its buffer
-        /// (nothing is put on the screen, the desktop is not captured), with 'state' instead of the app's.
+        /// (nothing is put on the screen, the desktop is not captured), with 'state' instead of the app's. With 'where'
+        /// (docked or floating; its monitor is replaced by that one) the whole screen is drawn, the panel at its place.
         /// </summary>
-        public Bitmap Picture(double scale, PanelState state, string hoverId = null)
+        public Bitmap Picture(double scale, PanelState state, string hoverId = null, PanelSpot where = null)
         {
             int w = (int)Math.Round(1920 * scale), h = (int)Math.Round(1080 * scale);
-            monitor = new ScreenInfo { Bounds = new RECT(0, 0, w, h), Work = new RECT(0, 0, w, h - (int)Math.Round(48 * scale)), Scale = scale };
-            hasMonitor = true;
+            var screen = new ScreenInfo { Bounds = new RECT(0, 0, w, h), Work = new RECT(0, 0, w, h - (int)Math.Round(48 * scale)), Scale = scale };
+            spot = where ?? new PanelSpot { Right = state.Right };
+            spot.Screen = screen;
+            hasBar = false;
             bar = Rectangle.Empty;
-            var keep = State;
-            State = () => state;
-            try { last = State(); Layout(); }
-            finally { State = keep; }
+            last = state;
+            Layout();
             hover = hoverId;
             Paint(buf.G);
             buf.G.Flush(FlushIntention.Sync);
             int m = Px(16);
-            var bmp = new Bitmap(size.Width + 2 * m, size.Height + 2 * m, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            bool whole = where != null;
+            var bmp = whole ? new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb)
+                : new Bitmap(size.Width + 2 * m, size.Height + 2 * m, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.Clear(Theme.Board);
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.DrawImage(buf.Bmp, new Rectangle(state.Open ? m : 0, m, size.Width, size.Height), new Rectangle(Point.Empty, size), GraphicsUnit.Pixel);
+                var to = whole ? at : new Point(state.Open ? m : state.Right ? 2 * m : 0, m);
+                g.DrawImage(buf.Bmp, new Rectangle(to, size), new Rectangle(Point.Empty, size), GraphicsUnit.Pixel);
             }
             return bmp;
         }
