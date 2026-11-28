@@ -213,8 +213,8 @@ namespace PhanTrang
                         g.DrawLine(pen, P(12, 11), P(12, 16.5f));
                         g.FillEllipse(brush, cx - 1.3f * u, r.Top + 6.6f * u, 2.6f * u, 2.6f * u);
                         break;
-                    case "prev": g.DrawLines(pen, new[] { P(15, 5), P(8, 12), P(15, 19) }); break;
-                    case "next": g.DrawLines(pen, new[] { P(9, 5), P(16, 12), P(9, 19) }); break;
+                    case "prev": g.DrawLines(pen, new[] { P(15.5f, 5), P(8.5f, 12), P(15.5f, 19) }); break;   // centred: 8.5–15.5 around 12
+                    case "next": g.DrawLines(pen, new[] { P(8.5f, 5), P(15.5f, 12), P(8.5f, 19) }); break;
                     case "plus": g.DrawLine(pen, P(12, 5), P(12, 19)); g.DrawLine(pen, P(5, 12), P(19, 12)); break;
                     case "more":
                         // «Thêm»: three dots in a rounded box
