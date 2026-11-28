@@ -282,6 +282,8 @@ namespace PhanTrang
             if (args.Contains("--demo-image")) After(700, DemoPicture);
             string shot = Value(args, "--menu-shot");
             if (shot != null) After(500, () => MenuPicture(shot));
+            string barShot = Value(args, "--bar-shot");
+            if (barShot != null) After(600, () => BarPicture(barShot, Value(args, "--popup"), Value(args, "--scale")));
             var guideArg = args.FirstOrDefault(a => a.StartsWith("--guide"));
             if (guideArg != null) After(300, () => ShowGuide(guideArg.Contains("=") ? guideArg.Substring(8) : null));
             if (args.Contains("--demo")) After(500, () => Demo(args.Contains("--demo-board")));
@@ -304,6 +306,18 @@ namespace PhanTrang
                 }
                 menu.Close();
             });
+        }
+
+        /// <summary>
+        /// Self-test: the toolbar (with the row --popup= open) drawn straight into a PNG at --scale= (1, 1.25, 1.5…),
+        /// by a second toolbar that never shows; no screen capture, so nothing else on the desktop ends up in it.
+        /// </summary>
+        void BarPicture(string path, string open, string scale)
+        {
+            double k;
+            if (scale == null || !double.TryParse(scale, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out k) || k < 0.5 || k > 4) k = 1;
+            var bar = new Toolbar { MainButtons = MainButtons, ChoiceButtons = ChoiceButtons };
+            using (var bmp = bar.Picture(k, open)) bmp.Save(path, ImageFormat.Png);
         }
 
         /// <summary>Self-test: a picture placed on a white board, chosen and turned a little.</summary>

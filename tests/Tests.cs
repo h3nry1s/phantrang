@@ -2462,6 +2462,87 @@ static class T
             }
             finally { Settings.Dir = null; Settings.Load(); }
         });
+        Console.WriteLine("\nNút thanh công cụ nét, thẳng hàng (YC-023)");
+        Run("mọi nút có nhãn: icon trên nhãn cùng cột, nhãn cùng một dòng, ⌄ ngang giữa icon, toàn số nguyên, nằm trong nút", () =>
+        {
+            var rows = new List<List<ToolButton>>();
+            foreach (bool full in new[] { false, true })
+                foreach (var tool in new[] { "mouse", "pointer", "draw", "hl", "shape", "stamp" })
+                    foreach (bool onBoard in new[] { false, true })
+                    {
+                        var st = new BarState { Full = full, Tool = tool, Pen = "draw", InkHex = "FFFFFF", OnBoard = onBoard, Board = onBoard ? "green" : "none",
+                            ClassName = full ? "6A" : null, TimerLeft = full ? 125 : -1, Stamps = new[] { "diem10", "sao" }, StampKind = "diem10" };
+                        rows.Add(BarLayout.Bar(st));
+                        rows.Add(BarLayout.More(st));
+                        rows.Add(BarLayout.PenChoices(st));
+                    }
+            rows.Add(BarLayout.ClassRow("6A", x => x == "timer"));
+            rows.Add(BarLayout.ClassRow(null, null));
+            using (var scratch = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(scratch))
+                foreach (double k in new[] { 0.8, 1.0, 1.25, 1.5, 1.875 })
+                    using (var small = Fonts.Get("uiSemi", (float)Math.Max(11, Math.Round(12 * k))))
+                    using (var inline = Fonts.Get("uiSemi", (float)Math.Round(14 * k)))
+                        foreach (var row in rows)
+                        {
+                            int btnH = (int)Math.Round(56 * k), x = 10, labelY = -1;
+                            foreach (var b in row)
+                            {
+                                int w = Toolbar.WidthAt(b, k, true, g, inline);
+                                var r = new Rectangle(x, 8, w, btnH);
+                                x += w + 2;
+                                if (b.Divider) continue;
+                                var font = b.Inline ? inline : small;
+                                int labelW = (int)Math.Ceiling(g.MeasureString(b.Label ?? "", font, PointF.Empty, StringFormat.GenericTypographic).Width);
+                                int lineH = Toolbar.LineHeight(font);
+                                var p = Toolbar.Arrange(b, r, k, true, labelW, lineH);
+                                string who = "«" + b.Label + "» k=" + k;
+                                if (b.Icon == "page" || b.TextOnly) { Check(r.Contains(p.Label), who + ": chữ trong nút"); continue; }
+                                Check(p.Icon.Width % 2 == 0 || b.Inline, who + ": icon cỡ chẵn");
+                                Check(r.Contains(p.Icon), who + ": icon trong nút");
+                                if (b.Split)
+                                {
+                                    Eq(p.Icon.Y + p.Icon.Height / 2, p.ChevronMid.Y, who + ": ⌄ ngang giữa icon");
+                                    int half = Toolbar.ChevronHalf(k);
+                                    Check(p.ChevronMid.X - half >= p.Chevron.Left && p.ChevronMid.X + half <= p.Chevron.Right, who + ": ⌄ trong phần ⌄");
+                                    Check(p.Icon.Right <= p.ChevronMid.X - half, who + ": icon không chạm ⌄");
+                                    Check(2 * half >= Math.Round(10 * k), who + ": ⌄ đủ rộng");
+                                }
+                                if (b.Inline)
+                                {
+                                    Eq(r.Y + (r.Height - lineH) / 2, p.Label.Y, who + ": chữ cạnh icon ở giữa nút");
+                                    Check(p.Label.Left >= p.Icon.Right && p.Label.Right <= (b.Split ? p.Chevron.Left : r.Right), who + ": chữ cạnh icon trong nút");
+                                    continue;
+                                }
+                                if (b.IconOnly) { Eq(r.Y + (r.Height - p.Icon.Height) / 2, p.Icon.Y, who + ": icon ở giữa"); continue; }
+                                Check(!p.LabelCut, who + ": nhãn không bị cắt «…»");
+                                Check(Rectangle.Inflate(r, (int)Math.Round(2 * k), 0).Contains(p.Label), who + ": nhãn trong nút");
+                                Check(p.Label.Bottom <= r.Bottom, who + ": nhãn không chạm đáy nút");
+                                Eq((int)Math.Round(2 * k), p.Label.Top - p.Icon.Bottom, who + ": khoảng icon–nhãn");
+                                if (labelY < 0) labelY = p.Label.Y; else Eq(labelY, p.Label.Y, who + ": nhãn cùng dòng với cả hàng");
+                                int iconMid = p.Icon.X + p.Icon.Width / 2, labelMid = p.Label.X + p.Label.Width / 2;
+                                bool column = Math.Abs(iconMid - labelMid) <= 1, even = Math.Abs((p.Label.Left - r.Left) - (r.Right - p.Label.Right)) <= 1;
+                                Check(column || even, who + ": nhãn cùng cột với icon (" + iconMid + " / " + labelMid + ") hoặc cách hai mép nút bằng nhau");
+                                if (!b.Split) Check(column, who + ": nút không ⌄: icon và nhãn cùng cột");
+                            }
+                        }
+        });
+        Run("--bar-shot: thanh vẽ thẳng ra ảnh ở 100 %, 125 %, 150 %, có hàng «Thêm» mở", () =>
+        {
+            int baseW = 1;
+            foreach (double k in new[] { 1.0, 1.25, 1.5 })
+            {
+                var st = new BarState { InkHex = "FFFFFF", Tool = "draw" };
+                var shotBar = new Toolbar { MainButtons = () => BarLayout.Bar(st), ChoiceButtons = id => BarLayout.More(st) };
+                using (var one = shotBar.Picture(k, null))
+                using (var two = shotBar.Picture(k, "extra", "tool:draw", true))
+                {
+                    Check(one.Width > 300 && one.Height > 40, "có ảnh thanh k=" + k + ": " + one.Width + "×" + one.Height);
+                    Check(two.Height > one.Height + 40 * k, "hàng «Thêm» ở trên k=" + k);
+                    if (k == 1.0) baseW = one.Width; else Near(k, one.Width / (double)baseW, 0.06, "ảnh to theo tỉ lệ " + k);
+                }
+            }
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);

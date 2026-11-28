@@ -356,30 +356,34 @@ namespace PhanTrang
             trayH = btnH + 2 * inset;
         }
 
-        Font LabelFont() { return Fonts.Get("uiSemi", (float)Math.Max(11, Math.Round(12 * k))); }
+        static float LabelPx(double k) { return (float)Math.Max(11, Math.Round(12 * k)); }
+        Font LabelFont() { return Fonts.Get("uiSemi", LabelPx(k)); }
         Font InlineFont() { return Fonts.Get("uiSemi", (float)Math.Round(14 * k)); }
         Font NoticeFont(bool bold) { return Fonts.Get(bold ? "uiSemi" : "ui", (float)Math.Round(13 * k)); }
 
         /// <summary>The ⌄ part; on the board chip it is wider, so it reads as its own button.</summary>
         int ChevronW(ToolButton b) { return ChevronAt(b, k); }
-        static int ChevronAt(ToolButton b, double k) { return Scale(b.Group == "board" ? 34 : 18, k); }
+        public static int ChevronAt(ToolButton b, double k) { return Scale(b.Group == "board" ? 34 : 18, k); }
 
         static int Scale(double v, double k) { return (int)Math.Round(v * k); }
 
         int WidthOf(ToolButton b, Graphics measure, Font inline) { return WidthAt(b, k, Labels, measure, inline); }
 
-        /// <summary>A button's width at scale k (the sizes of <see cref="Measure"/>).</summary>
-        static int WidthAt(ToolButton b, double k, bool labels, Graphics measure, Font inline)
+        /// <summary>A button's width at scale k (the sizes of <see cref="Measure"/>): wider than usual only when its label would not fit under the icon.</summary>
+        public static int WidthAt(ToolButton b, double k, bool labels, Graphics measure, Font inline)
         {
             if (b.Divider) return Scale(13, k);
-            if (b.Width > 0) return Scale(b.Width, k);
             int extra = b.Split ? ChevronAt(b, k) : 0;
-            if (b.Inline)
+            if (b.Inline && b.Width <= 0)
             {
                 float text = measure.MeasureString(b.Label ?? "", inline, PointF.Empty, StringFormat.GenericTypographic).Width;
                 return (int)Math.Ceiling(Scale(12, k) + Scale(22, k) + Scale(8, k) + text + Scale(14, k)) + extra;
             }
-            return b.IconOnly ? Scale(44, k) : Scale(labels ? 64 : 46, k) + extra;
+            int w = b.Width > 0 ? Scale(b.Width, k) : b.IconOnly ? Scale(44, k) : Scale(labels ? 64 : 46, k) + extra;
+            if (labels && !b.Inline && !b.IconOnly && !b.TextOnly && b.Icon != "page" && !string.IsNullOrEmpty(b.Label))
+                using (var small = Fonts.Get("uiSemi", LabelPx(k)))
+                    w = Math.Max(w, (int)Math.Ceiling(measure.MeasureString(b.Label, small, PointF.Empty, Typo).Width) + 2 * Math.Max(2, Scale(3, k)));
+            return w;
         }
 
         List<int> Widths(Row row, Graphics measure, Font inline) { return row.Buttons.Select(b => WidthOf(b, measure, inline)).ToList(); }
@@ -594,82 +598,189 @@ namespace PhanTrang
             }
         }
 
-        void PaintFace(Graphics g, ToolButton b, Rectangle r, bool hot, bool hotChevron, bool open, Font small, Font inline)
+        /// <summary>Where the parts of one button go, in whole pixels (see <see cref="Arrange"/>).</summary>
+        public struct FaceParts
         {
-            bool chip = b.Group == "board";
-            var chevron = b.Split ? new Rectangle(r.Right - ChevronW(b), r.Y, ChevronW(b), r.Height) : Rectangle.Empty;
-            var face = b.Split ? new Rectangle(r.X, r.Y, r.Width - chevron.Width, r.Height) : r;
+            /// <summary>The icon's square (empty for the text-only buttons).</summary>
+            public Rectangle Icon;
+            /// <summary>The label's box: its measured width and one line high; empty when no label shows.</summary>
+            public Rectangle Label;
+            /// <summary>The ⌄ part (empty when not split) and the middle of the ⌄ mark, level with the icon's middle.</summary>
+            public Rectangle Chevron;
+            public Point ChevronMid;
+            /// <summary>The label is wider than the button: drawn into the whole Label box, shortened with "…".</summary>
+            public bool LabelCut;
+        }
 
-            // background: mode tab = green pill; board chip = white wash per part; tool = soft green tint and a bar underneath
-            if (b.Accent)
-            {
-                Fill(g, r, Px(Ui.RadiusSmall), hot || hotChevron || open || b.On ? AccentHot : AccentSoft);
-                using (var shape = Rounded(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Px(Ui.RadiusSmall)))
-                using (var edge = new Pen(Theme.Yellow, Math.Max(1, Px(1.2)))) g.DrawPath(edge, shape);
-            }
-            else if (chip)
-            {
-                if (hot) Fill(g, Rectangle.Inflate(face, 0, -Px(6)), Px(8), Color.FromArgb(34, 255, 255, 255));
-                if (b.Split && (hotChevron || open)) Fill(g, Rectangle.Inflate(chevron, -Px(2), -Px(6)), Px(8), Color.FromArgb(open ? 52 : 34, 255, 255, 255));
-            }
-            else if (b.Inline)
-            {
-                if (b.On || hot) Fill(g, Rectangle.Inflate(r, 0, -Px(6)), Px(Ui.RadiusSmall), b.On ? Theme.Green : Theme.Hover);
-            }
-            else
-            {
-                if (b.On || hot || hotChevron || open) Fill(g, r, Px(Ui.RadiusSmall), b.On ? Theme.GreenSoft : Theme.Hover);
-                if (b.On) Fill(g, new RectangleF(face.X + Px(14), r.Bottom - Px(4), face.Width - Px(28), Px(3)), Px(1.5), Theme.Green);
-            }
+        /// <summary>The icon square of a button under (or without) a label at scale k: an even size, so 2 px strokes stay crisp.</summary>
+        public static int IconBox(ToolButton b, double k)
+        {
+            if (b.Inline) return Scale(22, k);
+            bool swatch = (b.Icon ?? "").StartsWith("swatch:");
+            return 2 * (int)Math.Round((b.IconOnly ? 12 : swatch || b.Big ? 15 : 13) * k);
+        }
 
-            Color ink = b.Accent ? Theme.Ink : chip || (b.Inline && b.On) ? Theme.Chalk : b.On ? Theme.Green : Theme.Text;
-            if (b.Off) ink = chip ? Color.FromArgb(110, Theme.Chalk) : Color.FromArgb(172, 165, 150);
+        /// <summary>The ⌄ mark's half width: 12 px wide and 6 px high at 100 %.</summary>
+        public static int ChevronHalf(double k) { return Math.Max(5, Scale(6, k)); }
 
-            if (b.Split)
-            {
-                if (hotChevron && !chip && !b.On && !b.Accent) Fill(g, chevron, Px(8), Color.FromArgb(40, Theme.Green));
-                if ((!b.Inline || chip) && !b.OpensMenu)
-                    using (var line = new Pen(chip ? Color.FromArgb(90, 255, 255, 255) : b.On ? Color.FromArgb(70, Theme.Green) : Theme.Line, 1))
-                    {
-                        float x = (float)Math.Floor((double)chevron.Left) + 0.5f;
-                        g.DrawLine(line, x, r.Top + Px(14), x, r.Bottom - Px(14));
-                    }
-                PaintChevron(g, chevron, ink, open);
-            }
+        /// <summary>
+        /// Lays out one button in 'r' as in the approved design: icon over label in one centred column, every label of
+        /// a row on the same line (the usual icon and label together sit in the middle; a bigger icon grows upwards from
+        /// the same gap), the ⌄ level with the middle of the icon, and the label inside the button with some room on
+        /// both sides. Inline buttons (mode tabs, board chip): icon then label, both in the middle. All in whole pixels.
+        /// 'labelW' and 'lineH' are the measured label width and the label font's line height, in pixels.
+        /// </summary>
+        public static FaceParts Arrange(ToolButton b, Rectangle r, double k, bool labels, int labelW, int lineH)
+        {
+            var p = new FaceParts();
+            int chevW = b.Split ? ChevronAt(b, k) : 0;
+            p.Chevron = b.Split ? new Rectangle(r.Right - chevW, r.Y, chevW, r.Height) : Rectangle.Empty;
+            var face = new Rectangle(r.X, r.Y, r.Width - chevW, r.Height);
+            int pad = Math.Max(2, Scale(3, k));
 
             if (b.Inline)
             {
-                int size = Px(22);
-                var icon = new Rectangle(r.X + Px(12), r.Y + (r.Height - size) / 2, size, size);
-                ToolIcons.Draw(g, b.Icon ?? b.Id, icon, ink, chip || b.On);
-                using (var text = new SolidBrush(ink))
-                using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                    g.DrawString(b.Label, inline, text, new RectangleF(icon.Right + Px(8), r.Y, face.Right - icon.Right - Px(8), r.Height), fmt);
-                return;
+                int size = IconBox(b, k);
+                p.Icon = new Rectangle(r.X + Scale(12, k), r.Y + (r.Height - size) / 2, size, size);
+                int x = p.Icon.Right + Scale(8, k);
+                p.Label = new Rectangle(x, r.Y + (r.Height - lineH) / 2, Math.Max(0, Math.Min(labelW, face.Right - x)), lineH);
+                p.LabelCut = labelW > face.Right - x;
             }
+            else if (b.Icon == "page" || b.TextOnly)
+            {
+                int w = Math.Min(labelW, r.Width - 2 * pad);
+                p.Label = new Rectangle(r.X + (r.Width - w) / 2, r.Y + (r.Height - lineH) / 2, w, lineH);
+                p.LabelCut = labelW > r.Width - 2 * pad;
+            }
+            else
+            {
+                int box = IconBox(b, k);
+                bool label = labels && b.Label != null && !b.IconOnly;
+                int column = face.X + face.Width / 2;
+                if (label && b.Split && (column - labelW / 2 < r.X + pad || column - labelW / 2 + labelW > r.Right - pad))
+                {
+                    // a label too wide to sit under an icon left of the ⌄ (Lớp học, Dạ quang): the column moves to the middle
+                    // of the whole button when the icon still clears the ⌄ mark, so the label keeps equal room on both sides
+                    int whole = r.X + r.Width / 2, mark = p.Chevron.X + p.Chevron.Width / 2 - ChevronHalf(k);
+                    if (whole + box / 2 + Scale(3, k) <= mark) column = whole;
+                }
+                int left = column - box / 2;
+                if (!label) p.Icon = new Rectangle(left, r.Y + (r.Height - box) / 2, box, box);
+                else
+                {
+                    int usual = IconBox(new ToolButton(), k), gap = Scale(2, k);
+                    int labelTop = r.Y + (r.Height - (usual + gap + lineH)) / 2 + usual + gap;
+                    p.Icon = new Rectangle(left, Math.Max(r.Y, labelTop - gap - box), box, box);
+                    int x = column - labelW / 2, spill = Scale(2, k);   // spill: the gap to the next button, for the smallest bar size
+                    if (labelW > r.Width + 2 * spill) { p.Label = new Rectangle(r.X - spill, labelTop, r.Width + 2 * spill, lineH); p.LabelCut = true; }
+                    else
+                    {
+                        // under the icon; when that would leave the button, in the middle of it (equal room on both sides)
+                        if (x < r.X + pad || x + labelW > r.Right - pad) x = r.X + (r.Width - labelW) / 2;
+                        p.Label = new Rectangle(x, labelTop, labelW, lineH);
+                    }
+                }
+            }
+            if (b.Split)
+            {
+                int mid = p.Icon.IsEmpty ? r.Y + r.Height / 2 : p.Icon.Y + p.Icon.Height / 2;
+                p.ChevronMid = new Point(p.Chevron.X + p.Chevron.Width / 2, mid);
+            }
+            return p;
+        }
 
-            using (var centred = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+        /// <summary>One line of the label font in whole pixels (Be Vietnam Pro: 1.265 em).</summary>
+        public static int LineHeight(Font f)
+        {
+            var fam = f.FontFamily;
+            return (int)Math.Ceiling(f.Size * fam.GetLineSpacing(f.Style) / (double)fam.GetEmHeight(f.Style) - 0.01);
+        }
+
+        static int TextWidth(Graphics g, string s, Font f) { return string.IsNullOrEmpty(s) ? 0 : (int)Math.Ceiling(g.MeasureString(s, f, PointF.Empty, Typo).Width); }
+
+        /// <summary>The label at the whole-pixel spot from <see cref="Arrange"/>, shortened with "…" only when it cannot fit.</summary>
+        static void DrawLabel(Graphics g, string s, Font f, Color ink, FaceParts p)
+        {
+            if (string.IsNullOrEmpty(s) || p.Label.IsEmpty) return;
             using (var text = new SolidBrush(ink))
             {
-                if (b.Icon == "page" || b.TextOnly)   // the page counter and the zoom % are text only
+                if (!p.LabelCut) { g.DrawString(s, f, text, p.Label.X, p.Label.Y, Typo); return; }
+                using (var cut = new StringFormat(Typo) { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
                 {
-                    using (var f = Fonts.Get("uiBold", (float)Math.Round(15 * k))) g.DrawString(b.Label, f, text, r, centred);
-                    return;
+                    cut.FormatFlags |= StringFormatFlags.NoWrap;
+                    g.DrawString(s, f, text, new RectangleF(p.Label.X, p.Label.Y, p.Label.Width, p.Label.Height + 2), cut);
                 }
-                bool swatch = (b.Icon ?? "").StartsWith("swatch:");
-                int box = 2 * (int)Math.Round((b.IconOnly ? 12 : swatch ? 16 : b.Big ? 15 : 13) * k);   // even size: crisp strokes
-                bool label = Labels && b.Label != null && !b.IconOnly;
-                int top = label ? r.Y + Px(swatch || b.Big ? 3 : 7) : r.Y + (r.Height - box) / 2;
-                ToolIcons.Draw(g, b.Icon ?? b.Id, new Rectangle(face.X + (face.Width - box) / 2, top, box, box), ink, chip);
-                if (label) g.DrawString(b.Label, small, text, new RectangleF(face.X - Px(2), r.Bottom - Px(22), face.Width + Px(4), Px(16)), centred);
             }
         }
 
-        void PaintChevron(Graphics g, Rectangle r, Color c, bool up)
+        void PaintFace(Graphics g, ToolButton b, Rectangle r, bool hot, bool hotChevron, bool open, Font small, Font inline)
         {
-            float x = r.X + r.Width / 2f, y = r.Y + r.Height / 2f, s = Px(3.5), d = up ? -1 : 1;
-            using (var pen = Geo.RoundPen(c, Math.Max(1.6f, (float)(1.8 * k))))
-                g.DrawLines(pen, new[] { new PointF(x - s, y - d * s / 2), new PointF(x, y + d * s / 2), new PointF(x + s, y - d * s / 2) });
+            bool chip = b.Group == "board";
+            bool textOnly = b.Icon == "page" || b.TextOnly;
+            Font font = b.Inline ? inline : small;
+            Font bold = textOnly ? Fonts.Get("uiBold", (float)Math.Round(15 * k)) : null;
+            try
+            {
+                if (bold != null) font = bold;
+                bool label = b.Inline || textOnly || (Labels && b.Label != null && !b.IconOnly);
+                var p = Arrange(b, r, k, Labels, label ? TextWidth(g, b.Label, font) : 0, LineHeight(font));
+                var chevron = p.Chevron;
+                var face = b.Split ? new Rectangle(r.X, r.Y, r.Width - chevron.Width, r.Height) : r;
+                // the ⌄ part as its own target: a pill level with the icon (true split buttons only; a menu button is one target)
+                var chevronPill = b.Split ? new Rectangle(chevron.X + Px(1), p.ChevronMid.Y - Px(14), chevron.Width - Px(2), Px(28)) : Rectangle.Empty;
+
+                // background: mode tab = green pill; board chip = white wash per part; tool = soft green tint and a bar underneath
+                if (b.Accent)
+                {
+                    Fill(g, r, Px(Ui.RadiusSmall), hot || hotChevron || open || b.On ? AccentHot : AccentSoft);
+                    using (var shape = Rounded(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Px(Ui.RadiusSmall)))
+                    using (var edge = new Pen(Theme.Yellow, Math.Max(1, Px(1.2)))) g.DrawPath(edge, shape);
+                }
+                else if (chip)
+                {
+                    if (hot) Fill(g, Rectangle.Inflate(face, 0, -Px(6)), Px(8), Color.FromArgb(34, 255, 255, 255));
+                    if (b.Split && (hotChevron || open)) Fill(g, Rectangle.Inflate(chevron, -Px(2), -Px(6)), Px(8), Color.FromArgb(open ? 60 : 44, 255, 255, 255));
+                }
+                else if (b.Inline)
+                {
+                    if (b.On || hot) Fill(g, Rectangle.Inflate(r, 0, -Px(6)), Px(Ui.RadiusSmall), b.On ? Theme.Green : Theme.Hover);
+                    if (b.Split && !b.OpensMenu && hotChevron) Fill(g, chevronPill, Px(6), Color.FromArgb(b.On ? 60 : 40, b.On ? Color.White : Theme.Green));
+                }
+                else
+                {
+                    if (b.On || hot || hotChevron || open) Fill(g, r, Px(Ui.RadiusSmall), b.On ? Theme.GreenSoft : Theme.Hover);
+                    if (b.On) Fill(g, new RectangleF(face.X + Px(14), r.Bottom - Px(4), face.Width - Px(28), Px(3)), Px(1.5), Theme.Green);
+                    if (b.Split && !b.OpensMenu && hotChevron) Fill(g, chevronPill, Px(6), Color.FromArgb(46, Theme.Green));
+                }
+
+                Color ink = b.Accent ? Theme.Ink : chip || (b.Inline && b.On) ? Theme.Chalk : b.On ? Theme.Green : Theme.Text;
+                if (b.Off) ink = chip ? Color.FromArgb(110, Theme.Chalk) : Color.FromArgb(172, 165, 150);
+
+                if (b.Split)
+                {
+                    if ((!b.Inline || chip) && !b.OpensMenu)
+                        using (var line = new Pen(chip ? Color.FromArgb(90, 255, 255, 255) : b.On ? Color.FromArgb(70, Theme.Green) : Theme.Line, 1))
+                        {
+                            float x = chevron.Left + 0.5f - (g.PixelOffsetMode == PixelOffsetMode.Half ? 0 : 0.5f);
+                            int reach = chip ? Px(14) : Px(10);
+                            g.DrawLine(line, x, p.ChevronMid.Y - reach, x, p.ChevronMid.Y + reach);
+                        }
+                    PaintChevron(g, p.ChevronMid, ink, open);
+                }
+
+                if (!p.Icon.IsEmpty && !textOnly) ToolIcons.Draw(g, b.Icon ?? b.Id, p.Icon, ink, chip || (b.Inline && b.On));
+                if (label) DrawLabel(g, b.Label, font, ink, p);
+            }
+            finally { if (bold != null) bold.Dispose(); }
+        }
+
+        /// <summary>The ⌄ mark (^ while its row is open): full ink, 10 px wide and 2 px thick at 100 %, its middle at 'mid'.</summary>
+        void PaintChevron(Graphics g, Point mid, Color c, bool up)
+        {
+            float s = ChevronHalf(k), h = s / 2f, d = up ? -1 : 1;
+            float x = mid.X, y = mid.Y;
+            using (var pen = Geo.RoundPen(c, Math.Max(2f, (float)Math.Round(2 * k * 2) / 2f)))
+                g.DrawLines(pen, new[] { new PointF(x - s, y - d * h), new PointF(x, y + d * h), new PointF(x + s, y - d * h) });
         }
 
         // ---- notices: a button's name while hovering, a tip after switching tools; both fade by themselves ----
@@ -701,7 +812,11 @@ namespace PhanTrang
                 var bubble = new Rectangle(x, Math.Max(0, tipFor.Row.Tray.Top - Px(8) - h), w, h);
                 Fill(g, bubble, h / 2f, Color.FromArgb((int)(200 * tip.Alpha), Theme.Ink));
                 using (var white = new SolidBrush(Color.FromArgb((int)(255 * tip.Alpha), Color.White)))
+                {
+                    g.PixelOffsetMode = PixelOffsetMode.None;   // grey anti-aliased text on whole pixels: with Half it lands between two rows
                     g.DrawString(text, f, white, bubble.X + Px(11), (float)Math.Round(bubble.Y + (h - size.Height) / 2f), Typo);
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                }
             }
             g.TextRenderingHint = keep;
             return true;
@@ -729,6 +844,7 @@ namespace PhanTrang
                 float w = CoachWidth(g);
                 var pill = new Rectangle((int)Math.Round((buf.W - w) / 2f), main.Tray.Top - Px(8) - h, (int)Math.Ceiling(w), h);
                 Fill(g, pill, h / 2f, Color.FromArgb((int)(190 * coach.Alpha), Theme.Ink));
+                g.PixelOffsetMode = PixelOffsetMode.None;   // grey anti-aliased text on whole pixels: with Half it lands between two rows
                 float x = pill.Left + Px(18), y = (float)Math.Round(pill.Top + (h - bold.GetHeight(g)) / 2f);
                 for (int i = 0; i < coachText.Length; i++)
                 {
@@ -739,6 +855,7 @@ namespace PhanTrang
                 }
             }
             g.TextRenderingHint = keep;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
         }
 
         // ---- input ----
@@ -872,6 +989,37 @@ namespace PhanTrang
         }
 
         public void Raise() { if (onScreen) glass.Raise(); }
+
+        /// <summary>
+        /// Self-test: the bar (and the row 'open', or none) drawn at 'scale' for a monitor of 1920 × 1080 points,
+        /// straight from the buffer into a new bitmap. Nothing is put on the screen and the desktop is not captured.
+        /// </summary>
+        public Bitmap Picture(double scale, string open, string hoverId = null, bool hoverChevron = false)
+        {
+            int w = (int)Math.Round(1920 * scale), h = (int)Math.Round(1080 * scale);
+            Use(new ScreenInfo { Bounds = new RECT(0, 0, w, h), Work = new RECT(0, 0, w, h - (int)Math.Round(48 * scale)), Scale = scale });
+            hover = null;
+            tipFor = null;
+            openChoices = open;
+            Rebuild();
+            if (hoverId != null)   // the mouse resting on a button (or its ⌄ part), without its name tip
+                foreach (var row in new[] { choices, main })
+                {
+                    int i = row.Buttons.FindIndex(b => b.Id == hoverId);
+                    if (i >= 0) { hover = new Spot { Row = row, Index = i, Chevron = hoverChevron }; Repaint(); break; }
+                }
+            var all = Visible;
+            var crop = Rectangle.Intersect(Rectangle.Inflate(all, Px(8), Px(8)), new Rectangle(0, 0, buf.W, buf.H));
+            var bmp = new Bitmap(crop.Width, crop.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.FromArgb(58, 64, 72));   // a plain dark desktop behind the see-through edges
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;   // copied pixel for pixel
+                g.DrawImage(buf.Bmp, new Rectangle(0, 0, crop.Width, crop.Height), crop, GraphicsUnit.Pixel);
+            }
+            return bmp;
+        }
     }
 
     /// <summary>

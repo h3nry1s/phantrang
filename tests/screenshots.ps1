@@ -1,4 +1,4 @@
-﻿# Chụp ảnh giao diện Phấn Trắng từ các cờ khởi động (--demo, --settings, --guide, --menu-shot…).
+﻿# Chụp ảnh giao diện Phấn Trắng từ các cờ khởi động (--demo, --settings, --guide, --menu-shot, --bar-shot…).
 # Dùng trên CI (windows-latest) để soát giao diện, lấy ảnh cho Store và Hướng dẫn; không bao giờ làm đỏ build.
 #
 #   powershell -ExecutionPolicy Bypass -File tests\screenshots.ps1            chụp hết vào dist\giao-dien
@@ -23,6 +23,15 @@ if (-not $OutDir) { $OutDir = Join-Path $root 'dist\giao-dien' }
 # tên ảnh · cờ · giây đợi · khoá thêm cho caidat.ini
 $shots = @(
     @{ Name = 'menu-khay';               Args = @('--menu-shot={png}');                  Wait = 3 },
+    @{ Name = 'nut-gon-100';             Args = @('--bar-shot={png}');                   Wait = 3 },
+    @{ Name = 'nut-gon-125';             Args = @('--bar-shot={png}', '--scale=1.25');   Wait = 3 },
+    @{ Name = 'nut-gon-150';             Args = @('--bar-shot={png}', '--scale=1.5');    Wait = 3 },
+    @{ Name = 'nut-gon-co-nho-100';      Args = @('--bar-shot={png}');                   Wait = 3; Ini = @{ toolbarSize = 's' } },
+    @{ Name = 'nut-day-du-100';          Args = @('--bar-shot={png}');                   Wait = 3; Ini = @{ toolbarLayout = 'full' } },
+    @{ Name = 'nut-day-du-150';          Args = @('--bar-shot={png}', '--scale=1.5');    Wait = 3; Ini = @{ toolbarLayout = 'full' } },
+    @{ Name = 'nut-them-100';            Args = @('--bar-shot={png}', '--popup=extra');  Wait = 3 },
+    @{ Name = 'nut-them-150';            Args = @('--bar-shot={png}', '--popup=extra', '--scale=1.5'); Wait = 3 },
+    @{ Name = 'nut-lop-hoc-125';         Args = @('--bar-shot={png}', '--popup=class', '--scale=1.25'); Wait = 3 },
     @{ Name = 'thanh-gon-ngoai-bang';    Args = @('--on');                               Wait = 3 },
     @{ Name = 'thanh-day-du-ngoai-bang'; Args = @('--on');                               Wait = 3; Ini = @{ toolbarLayout = 'full' } },
     @{ Name = 'them-ngoai-bang';         Args = @('--on', '--popup=extra');              Wait = 3 },
@@ -152,7 +161,7 @@ try {
             $env:USERPROFILE = $oldProfile; $env:APPDATA = $oldAppData
             Start-Sleep -Seconds $s.Wait
             if ($proc.HasExited) { throw "app đã thoát sớm (mã $($proc.ExitCode))" }
-            if (-not ($s.Args | Where-Object { $_ -like '--menu-shot=*' })) { Save-Screen $png }   # menu-khay: app tự lưu ảnh
+            if (-not ($s.Args | Where-Object { $_ -like '--menu-shot=*' -or $_ -like '--bar-shot=*' })) { Save-Screen $png }   # menu-khay, nut-*: app tự lưu ảnh, không chụp màn hình
             if (-not (Test-Path $png)) { throw 'không ra tệp ảnh' }
             $colours = Get-Colours $png
             if ($colours -le 1) { throw "ảnh trơn một màu (phiên không có màn hình thật?)" }
