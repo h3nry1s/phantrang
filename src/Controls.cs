@@ -26,7 +26,24 @@ namespace PhanTrang
         /// </summary>
         public static void Text(Graphics g, string s, Font f, Color c, Rectangle r, TextFormatFlags flags)
         {
-            TextRenderer.DrawText(g, s, f, r, c, flags | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, s, f, Room(s, f, r, flags), c, flags | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        }
+
+        /// <summary>
+        /// The rectangle <see cref="Text"/> really draws in: 'r', made taller when it is shorter than the text's ink
+        /// (marks under ụ ạ ợ ệ ộ ị, g y), so a box sized by hand never cuts a letter. A centred text stays centred,
+        /// a text at the top grows downwards, one at the bottom grows upwards. Width and ellipsis are unchanged.
+        /// </summary>
+        public static Rectangle Room(string s, Font f, Rectangle r, TextFormatFlags flags)
+        {
+            if (string.IsNullOrEmpty(s)) return r;
+            bool wrap = (flags & TextFormatFlags.WordBreak) != 0 && (flags & TextFormatFlags.SingleLine) == 0;
+            int need = wrap ? Measure(s, f, Math.Max(1, r.Width), true).Height + Extra(f) : LineHeight(f);
+            if (r.Height >= need) return r;
+            int grow = need - r.Height;
+            if ((flags & TextFormatFlags.VerticalCenter) != 0 && !wrap) return new Rectangle(r.X, r.Y - grow / 2, r.Width, need);
+            if ((flags & TextFormatFlags.Bottom) != 0) return new Rectangle(r.X, r.Y - grow, r.Width, need);
+            return new Rectangle(r.X, r.Y, r.Width, need);
         }
 
         public static Size Measure(string s, Font f, int width = int.MaxValue, bool wrap = false)
@@ -39,17 +56,53 @@ namespace PhanTrang
         public const string TallSample = "Ẫẫ Ặặ Ợợ Ụụ gjpqy";
 
         /// <summary>
-        /// One line's height for <see cref="Text"/> (GDI), from GDI's own measure: taller than Font.Height (GDI+ line
-        /// spacing) for the bundled fonts, so a rectangle of Font.Height cuts off the bottom of g, y, ạ, ợ, ụ.
+        /// One line's height for <see cref="Text"/> (GDI): GDI's own measure or the lowest inked pixel of
+        /// <see cref="TallSample"/> (whichever is lower), plus clear room below it. Font.Height (GDI+ line spacing)
+        /// is shorter for the bundled fonts: a box that tall cut the dot under «ụ» (owner 28/11: «thanh công cụ»).
         /// </summary>
         public static int LineHeight(Font f)
         {
             string key = f.FontFamily.Name + "/" + f.Size.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + (int)f.Style + "/" + (int)f.Unit;
             int h;
             lock (lineHeights) if (lineHeights.TryGetValue(key, out h)) return h;
-            h = Math.Max(f.Height, Measure(TallSample, f).Height);
+            h = Math.Max(f.Height, Math.Max(Measure(TallSample, f).Height, InkBottom(TallSample, f) + 1)) + Slack(f);
             lock (lineHeights) lineHeights[key] = h;
             return h;
+        }
+
+        /// <summary>Clear room under the lowest mark: about 15 % of the font size, at least 2 px.</summary>
+        public static int Slack(Font f) { return Math.Max(2, (int)Math.Ceiling(f.Size * 0.15)); }
+
+        /// <summary>What <see cref="LineHeight"/> adds to GDI's measure of a line (for wrapped text).</summary>
+        public static int Extra(Font f) { return Math.Max(Slack(f), LineHeight(f) - Measure(TallSample, f).Height); }
+
+        /// <summary>The lowest row with ink when 's' is drawn by <see cref="Text"/> at y = 0 (no clipping), or -1.</summary>
+        public static int InkBottom(string s, Font f)
+        {
+            var size = Measure(s, f);
+            int w = Math.Max(1, size.Width + 8), h = size.Height * 2 + 8;
+            using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.White);
+                    TextRenderer.DrawText(g, s, f, new Rectangle(0, 0, w, h), Color.Black, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.NoClipping | TextFormatFlags.SingleLine);
+                }
+                return LowestInk(bmp, new Rectangle(0, 0, w, h), Color.White);
+            }
+        }
+
+        /// <summary>The lowest row of 'area' in 'bmp' with a pixel clearly different from 'paper', or -1 (also used by the tests).</summary>
+        public static int LowestInk(Bitmap bmp, Rectangle area, Color paper)
+        {
+            area.Intersect(new Rectangle(0, 0, bmp.Width, bmp.Height));
+            for (int y = area.Bottom - 1; y >= area.Top; y--)
+                for (int x = area.Left; x < area.Right; x++)
+                {
+                    var p = bmp.GetPixel(x, y);
+                    if (Math.Abs(p.R - paper.R) + Math.Abs(p.G - paper.G) + Math.Abs(p.B - paper.B) > 60) return y;
+                }
+            return -1;
         }
         static readonly System.Collections.Generic.Dictionary<string, int> lineHeights = new System.Collections.Generic.Dictionary<string, int>();
 

@@ -689,6 +689,7 @@ namespace PhanTrang
             {
                 var keep = g.PixelOffsetMode;
                 g.PixelOffsetMode = PixelOffsetMode.None;
+                fmt.FormatFlags |= StringFormatFlags.NoClip;   // the box only places the line; marks under ụ ạ ợ are never cut (YC-036)
                 g.DrawString(s, f, b, new RectangleF(r.X, r.Y + (r.Height - lineH) / 2, r.Width, lineH + 2), fmt);
                 g.PixelOffsetMode = keep;
             }

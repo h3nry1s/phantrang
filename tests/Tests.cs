@@ -3295,6 +3295,123 @@ static class T
                     Check(cut.Count == 0, "k=" + k + ": " + string.Join(" / ", cut));
                 }
         }));
+        // ---- pixel checks: the lowest inked pixel of every text with a mark below (ụ ạ ợ ệ ộ ị…) is strictly inside its box ----
+        const string dotBelow = "ạặậẹệịọộợụựỵẠẶẬẸỆỊỌỘỢỤỰỴgjpqy";
+        Func<string, bool> hasLow = s => s != null && s.Any(ch => dotBelow.IndexOf(ch) >= 0);
+        // draws 's' with Ui.Text in 'box' and without any clipping; both must be the same picture, and the ink must end
+        // at least one clear row above the box's bottom
+        Func<string, Font, Size, System.Windows.Forms.TextFormatFlags, string> inkInside = (s, font, box, flags) =>
+        {
+            int pad = box.Height * 2 + 8;
+            var at = new Rectangle(4, pad, box.Width, box.Height);
+            using (var clipped = new Bitmap(box.Width + 8, box.Height + 2 * pad))
+            using (var free = new Bitmap(box.Width + 8, box.Height + 2 * pad))
+            {
+                using (var g = Graphics.FromImage(clipped)) { g.Clear(Color.White); Ui.Text(g, s, font, Color.Black, at, flags); }
+                using (var g = Graphics.FromImage(free)) { g.Clear(Color.White); System.Windows.Forms.TextRenderer.DrawText(g, s, font, at, Color.Black, flags | System.Windows.Forms.TextFormatFlags.NoPrefix | System.Windows.Forms.TextFormatFlags.NoPadding | System.Windows.Forms.TextFormatFlags.NoClipping); }
+                int low = Ui.LowestInk(free, new Rectangle(0, 0, free.Width, free.Height), Color.White);
+                if (low < 0) return "«" + s + "»: không thấy chữ";
+                if (low >= at.Bottom - 1) return "«" + s + "» " + font.Size + "px: nét thấp nhất ở hàng " + (low - at.Top) + ", ô cao " + at.Height;
+                for (int y = 0; y < free.Height; y++)
+                    for (int x = 0; x < free.Width; x++)
+                        if (clipped.GetPixel(x, y) != free.GetPixel(x, y)) return "«" + s + "» " + font.Size + "px: bị cắt ở hàng " + (y - at.Top);
+                return null;
+            }
+        };
+        var single = System.Windows.Forms.TextFormatFlags.SingleLine | System.Windows.Forms.TextFormatFlags.EndEllipsis;
+        Func<float, string[][]> aboutRows = k => new[] { new[] { "Phấn Trắng 1.3.1", "Miễn phí, không quảng cáo" }, new[] { "Hướng dẫn", "Thanh công cụ, Lớp học, phóng to, hai màn hình" },
+            new[] { "Thư mục cài đặt", @"C:\Program Files\WindowsApps\PhanTrang" } };
+        // a settings card with the page's real rows at scale k, drawn off screen; returns the problems found
+        Func<string, string[][], float, List<string>> checkCard = (page, rows, k) =>
+        {
+            var bad = new List<string>();
+            var cardType = typeof(ClassBook).Assembly.GetType("PhanTrang.SettingsCard", true);
+            using (var c = (System.Windows.Forms.Control)Activator.CreateInstance(cardType, anyCtor, null, new object[] { (int)Math.Round(720 * k), k }, null))
+            {
+                foreach (var r in rows) cardType.GetMethod("AddRow").Invoke(c, new object[] { r[0], r[1], new System.Windows.Forms.Label { Width = (int)(150 * k), Height = (int)(32 * k) }, null, null });
+                var boxes = (List<object[]>)cardType.GetMethod("TextBoxes").Invoke(c, null);
+                using (var bmp = new Bitmap(c.Width, c.Height))
+                {
+                    c.DrawToBitmap(bmp, new Rectangle(0, 0, c.Width, c.Height));
+                    using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k))
+                        foreach (var b in boxes)
+                        {
+                            string s = (string)b[0]; var rect = (Rectangle)b[2]; int top = (int)b[3], h = (int)b[4], w = (int)b[5];
+                            if (!hasLow(s)) continue;
+                            var problem = inkInside(s, (bool)b[1] ? tf : df, rect.Size, single);
+                            if (problem != null) bad.Add(page + " k=" + k + ": " + problem);
+                            // in the card itself: at least 6 px (scaled) of clear row under the lowest ink
+                            int low = Ui.LowestInk(bmp, new Rectangle(0, top + 1, w, h - 1), Theme.Cream);
+                            if (low > top + h - 1 - (int)Math.Round(6 * k)) bad.Add(page + " k=" + k + ": «" + s + "» sát đáy hàng (" + (top + h - 1 - low) + " px)");
+                        }
+                }
+            }
+            return bad;
+        };
+        Run("Cài đặt ở 80 %, 100 %, 125 %, 150 %: nét thấp nhất của chữ có dấu dưới (ụ ạ ợ ệ ộ ị) nằm hẳn trong ô, cách đáy hàng ≥ 6 px (soát điểm ảnh)", () =>
+        {
+            var bad = new List<string>();
+            foreach (float k in new[] { 0.8f, 1f, 1.25f, 1.5f })
+            {
+                bad.AddRange(checkCard("Cơ bản", SettingsPages.BasicRows.Select(r => new[] { r[1], r[3] }).ToArray(), k));
+                bad.AddRange(checkCard("Nâng cao", SettingsPages.AdvancedRows.Select(r => new[] { r[1], r[3] }).ToArray(), k));
+                bad.AddRange(checkCard("Giới thiệu", aboutRows(k), k));
+                using (var f = Fonts.Get("ui", 12.5f * k))
+                    foreach (var s in new[] { "Đang chọn: Thước kẻ", "Đang chọn: Bút dạ quang" })
+                    {
+                        var p = inkInside(s, f, new Size((int)(400 * k), Ui.LineHeight(f)), System.Windows.Forms.TextFormatFlags.Left);
+                        if (p != null) bad.Add("Đang chọn k=" + k + ": " + p);
+                    }
+                // a box sized by hand too short (as Font.Height was) is grown by Ui.Text, never cut
+                using (var f = Ui.ItemTitle(k))
+                    using (var bmp = new Bitmap((int)(400 * k), 200))
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.White);
+                        Ui.Text(g, "Cỡ thanh công cụ", f, Color.Black, new Rectangle(0, 50, bmp.Width, f.Height), single);
+                        int low = Ui.LowestInk(bmp, new Rectangle(0, 0, bmp.Width, 200), Color.White);
+                        int want = 50 + Ui.InkBottom("Cỡ thanh công cụ", f);
+                        if (low != want) bad.Add("Ui.Text k=" + k + ": ô thấp vẫn cắt dấu dưới ụ (" + low + " ≠ " + want + ")");
+                    }
+            }
+            Check(bad.Count == 0, string.Join(" | ", bad.Take(6)));
+        });
+        Run("cửa sổ Cài đặt thật (mọi trang): không chữ nào sát đáy hàng", () => inSettingsWindow("yc036-diem-anh", (win, type, body) =>
+        {
+            var bad = new List<string>();
+            float k = (float)type.GetField("k", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(win);
+            foreach (var page in new[] { SettingsPages.Basic, SettingsPages.Advanced, SettingsPages.About })
+            {
+                type.GetMethod("ShowPage").Invoke(win, new object[] { page });
+                var card = body.Controls[0].Controls.Cast<System.Windows.Forms.Control>().First(c => c.GetType().Name == "SettingsCard");
+                var boxes = (List<object[]>)card.GetType().GetMethod("TextBoxes").Invoke(card, null);
+                using (var bmp = new Bitmap(card.Width, card.Height))
+                {
+                    card.DrawToBitmap(bmp, new Rectangle(0, 0, card.Width, card.Height));
+                    foreach (var b in boxes)
+                    {
+                        int top = (int)b[3], h = (int)b[4], w = (int)b[5];
+                        int low = Ui.LowestInk(bmp, new Rectangle(0, top + 1, w, h - 1), Theme.Cream);
+                        if (low > top + h - 1 - (int)Math.Round(6 * k)) bad.Add(page + ": «" + b[0] + "»");
+                    }
+                }
+            }
+            Check(bad.Count == 0, string.Join(" | ", bad));
+        }));
+        Run("thông báo bản mới: chữ có dấu dưới nằm hẳn trong ô ở mọi cỡ (soát điểm ảnh)", () =>
+        {
+            var bad = new List<string>();
+            foreach (float k in new[] { 0.8f, 1f, 1.25f, 1.5f })
+                foreach (bool mandatory in new[] { false, true })
+                    using (var f = (System.Windows.Forms.Form)Activator.CreateInstance(noticeType, anyCtor, null, new object[] { mandatory, k }, null))
+                    using (var tf = Ui.ItemTitle(k)) using (var bf = Ui.Body(k))
+                    {
+                        var p1 = inkInside((string)noticeType.GetProperty("TitleText").GetValue(f, null), tf, ((Rectangle)noticeType.GetField("TitleRect").GetValue(f)).Size, System.Windows.Forms.TextFormatFlags.WordBreak);
+                        var p2 = inkInside((string)noticeType.GetProperty("BodyText").GetValue(f, null), bf, ((Rectangle)noticeType.GetField("BodyRect").GetValue(f)).Size, System.Windows.Forms.TextFormatFlags.WordBreak);
+                        foreach (var p in new[] { p1, p2 }) if (p != null) bad.Add("k=" + k + ": " + p);
+                    }
+            Check(bad.Count == 0, string.Join(" | ", bad));
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);

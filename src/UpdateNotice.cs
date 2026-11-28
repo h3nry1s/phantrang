@@ -67,7 +67,7 @@ namespace PhanTrang
         /// <summary>The height a text needs at this width: GDI's own measure (all lines, the font's full line height).</summary>
         public static int LineHeight(string text, Font f, int width)
         {
-            return Math.Max(Ui.Measure(text, f, width, true).Height, Ui.Measure("Ạg", f).Height);
+            return Math.Max(Ui.Measure(text, f, width, true).Height + Ui.Extra(f), Ui.LineHeight(f));
         }
 
         void Answer(bool now)

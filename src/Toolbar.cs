@@ -779,7 +779,7 @@ namespace PhanTrang
                 if (!p.LabelCut) { g.DrawString(s, f, text, p.Label.X, p.Label.Y, Typo); return; }
                 using (var cut = new StringFormat(Typo) { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
                 {
-                    cut.FormatFlags |= StringFormatFlags.NoWrap;
+                    cut.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.NoClip;   // never cut the marks under ụ ạ ợ (YC-036)
                     g.DrawString(s, f, text, new RectangleF(p.Label.X, p.Label.Y, p.Label.Width, p.Label.Height + 2), cut);
                 }
             }
