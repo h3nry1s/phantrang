@@ -2620,7 +2620,7 @@ static class T
             finally { Settings.Dir = null; Settings.Load(); }
         });
         Console.WriteLine("\nNút thanh công cụ nét, thẳng hàng (YC-023)");
-        Run("mọi nút có nhãn: icon trên nhãn cùng cột, nhãn cùng một dòng, ⌄ ngang giữa icon, toàn số nguyên, nằm trong nút", () =>
+        Run("mọi nút có nhãn: icon trên nhãn cùng cột, nhãn cùng một dòng, ⌄ ở phần riêng giữa chiều cao nút như «Bảng», toàn số nguyên, nằm trong nút", () =>
         {
             var rows = new List<List<ToolButton>>();
             foreach (bool full in new[] { false, true })
@@ -2659,16 +2659,18 @@ static class T
                                 Check(r.Contains(p.Icon), who + ": icon trong nút");
                                 if (b.Split)
                                 {
-                                    if (Toolbar.InSection(b))
+                                    // one ⌄ rule for every button (YC-030), as on «Bảng»: a part of the same width, the ⌄ in the
+                                    // middle of the button's whole height, inside the tint; icon and label in one column left of the line
+                                    Eq(Toolbar.ChevronAt(new ToolButton { Group = "board", Split = true }, k), p.Chevron.Width, who + ": phần ⌄ rộng như ở «Bảng»");
+                                    Eq(r.Y + r.Height / 2, p.ChevronMid.Y, who + ": ⌄ giữa chiều cao nút");
+                                    if (!b.Inline)
                                     {
-                                        // «Lớp học» split like «Bảng» (YC-028): ⌄ in the middle of the chip, its part inside the yellow tint,
-                                        // icon and label in one column left of the line
-                                        Eq(r.Y + r.Height / 2, p.ChevronMid.Y, who + ": ⌄ giữa chiều cao nút");
-                                        Eq(r.Right - Toolbar.FillInset(k), p.Chevron.Right, who + ": phần ⌄ trong nền vàng");
-                                        Check(p.Label.Right + Toolbar.ChevronGap(k) <= p.Chevron.Left && p.Label.Left >= r.Left + Toolbar.FillInset(k) + Toolbar.ChevronGap(k), who + ": nhãn bên trái vạch, cách vạch và mép nền ≥ 4 px");
+                                        Check(Toolbar.InSection(b), who + ": có phần ⌄ riêng");
+                                        int edge = b.Group == null ? Toolbar.FillInset(k) : 0;
+                                        Eq(r.Right - edge, p.Chevron.Right, who + ": phần ⌄ trong nền");
+                                        Check(p.Label.Right + Toolbar.ChevronGap(k) <= p.Chevron.Left && p.Label.Left >= r.Left + edge + Toolbar.ChevronGap(k), who + ": nhãn bên trái vạch, cách vạch và mép nền ≥ 4 px");
                                         Check(Math.Abs((p.Icon.X + p.Icon.Width / 2) - (p.Label.X + p.Label.Width / 2)) <= 1, who + ": icon và nhãn cùng cột");
                                     }
-                                    else Eq(p.Icon.Y + p.Icon.Height / 2, p.ChevronMid.Y, who + ": ⌄ ngang giữa icon");
                                     int half = Toolbar.ChevronHalf(k);
                                     Check(p.ChevronMid.X - half >= p.Chevron.Left && p.ChevronMid.X + half <= p.Chevron.Right, who + ": ⌄ trong phần ⌄");
                                     Check(p.Icon.Right <= p.ChevronMid.X - half, who + ": icon không chạm ⌄");

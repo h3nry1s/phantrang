@@ -361,18 +361,19 @@ namespace PhanTrang
         Font NoticeFont(bool bold) { return Fonts.Get(bold ? "uiSemi" : "ui", (float)Math.Round(13 * k)); }
 
         /// <summary>
-        /// The yellow «Lớp học» chip, split like «Bảng» (YC-028): icon and label in one column on the left, a thin line,
-        /// the ⌄ in its own part, in the middle of the whole chip's height and clear of the chip's edge.
+        /// Every button with a ⌄ under an icon is split like «Bảng» (YC-028 «Lớp học», YC-030 all of them): icon and label
+        /// in one column on the left, a thin line, the ⌄ in its own part, in the middle of the button's whole height and
+        /// clear of the edge of its tint. (The inline buttons, «Bảng» itself, already have their ⌄ part.)
         /// </summary>
-        public static bool InSection(ToolButton b) { return b.Accent && b.Split; }
+        public static bool InSection(ToolButton b) { return b.Split && !b.Inline; }
 
         /// <summary>The ⌄ part's width at the bar's scale.</summary>
         int ChevronW(ToolButton b) { return ChevronAt(b, k); }
         /// <summary>
         /// The ⌄ part's width: wide enough that the mark keeps <see cref="ChevronGap"/> clear on both sides (from the
-        /// divider and from the icon); on the board chip it is wider still, so it reads as its own button.
+        /// divider and from the label); one width for every ⌄ part, the board chip's, so each reads as its own button.
         /// </summary>
-        public static int ChevronAt(ToolButton b, double k) { return Math.Max(Scale(b.Group == "board" ? 26 : 18, k), 2 * (ChevronReach(k) + ChevronGap(k))); }
+        public static int ChevronAt(ToolButton b, double k) { return Math.Max(Scale(26, k), 2 * (ChevronReach(k) + ChevronGap(k))); }
 
         /// <summary>Clear room around the ⌄ mark: 4 px at 100 % and never less.</summary>
         public static int ChevronGap(double k) { return Math.Max(4, Scale(4, k)); }
@@ -398,7 +399,7 @@ namespace PhanTrang
                 return (int)Math.Ceiling(Scale(12, k) + Scale(22, k) + Scale(8, k) + text + Scale(14, k)) + extra;
             }
             // a split button keeps its usual width (the ⌄ part takes its wider room from the face) unless the icon would crowd the ⌄
-            int w = b.Width > 0 ? Scale(b.Width, k) : b.IconOnly ? Scale(44, k) : Scale(labels ? 64 : 46, k) + (b.Split ? Scale(18, k) : 0);
+            int w = b.Width > 0 ? Scale(b.Width, k) : b.IconOnly ? Scale(44, k) : Scale(labels ? 64 : 46, k) + (b.Split ? Scale(14, k) : 0);
             if (b.Split) w = Math.Max(w, extra + IconBox(b, k) + 2 * ChevronGap(k));   // the icon keeps clear of the ⌄
             if (labels && !b.Inline && !b.IconOnly && !b.TextOnly && b.Icon != "page" && !string.IsNullOrEmpty(b.Label))
                 using (var small = Fonts.Get("uiSemi", LabelPx(k)))
@@ -406,7 +407,7 @@ namespace PhanTrang
                     int text = (int)Math.Ceiling(measure.MeasureString(b.Label, small, PointF.Empty, Typo).Width), pad = Math.Max(2, Scale(3, k));
                     w = Math.Max(w, text + 2 * pad);
                     // «Lớp học»: the label stays in its column left of the ⌄ part, clear of the line, inside the yellow tint
-                    if (InSection(b)) w = Math.Max(w, text + 2 * ChevronGap(k) + extra + 2 * FillInset(k));   // ≥ 4 px each side of the label
+                    if (InSection(b)) w = Math.Max(w, text + 2 * ChevronGap(k) + extra + (b.Group == null ? 2 * FillInset(k) : 0));   // ≥ 4 px each side of the label
                 }
             return w;
         }
@@ -702,7 +703,7 @@ namespace PhanTrang
             var p = new FaceParts();
             int chevW = b.Split ? ChevronAt(b, k) : 0;
             // «Lớp học»: both parts inside the yellow tint, which stays FillInset clear of the box on each side
-            int edge = InSection(b) ? FillInset(k) : 0;
+            int edge = InSection(b) && b.Group == null ? FillInset(k) : 0;
             p.Chevron = b.Split ? new Rectangle(r.Right - edge - chevW, r.Y, chevW, r.Height) : Rectangle.Empty;
             var face = new Rectangle(r.X + edge, r.Y, r.Width - chevW - 2 * edge, r.Height);
             int pad = Math.Max(2, Scale(3, k));
@@ -752,8 +753,8 @@ namespace PhanTrang
             }
             if (b.Split)
             {
-                // level with the icon; on «Lớp học» in the middle of the whole chip, like «Bảng»
-                int mid = p.Icon.IsEmpty || InSection(b) ? r.Y + r.Height / 2 : p.Icon.Y + p.Icon.Height / 2;
+                // every ⌄ in the middle of the button's whole height, like «Bảng» (YC-030)
+                int mid = r.Y + r.Height / 2;
                 p.ChevronMid = new Point(p.Chevron.X + p.Chevron.Width / 2, mid);
             }
             return p;
@@ -837,7 +838,7 @@ namespace PhanTrang
                 if (b.Split)
                 {
                     if ((!b.Inline || chip) && (!b.OpensMenu || InSection(b)))
-                        using (var line = new Pen(chip ? Color.FromArgb(90, 255, 255, 255) : InSection(b) ? Theme.Yellow : b.On ? Color.FromArgb(70, Theme.Green) : Theme.Line, 1))
+                        using (var line = new Pen(chip ? Color.FromArgb(90, 255, 255, 255) : b.Accent ? Theme.Yellow : b.On ? Color.FromArgb(110, Theme.Green) : Color.FromArgb(80, Theme.Text), 1))
                         {
                             float x = chevron.Left + 0.5f - (g.PixelOffsetMode == PixelOffsetMode.Half ? 0 : 0.5f);
                             int reach = chip || InSection(b) ? Px(14) : Px(10);
