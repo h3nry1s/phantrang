@@ -223,14 +223,17 @@ namespace PhanTrang
 
         void Quit()
         {
+            if (quitting) return;   // a second «Thoát» while the update installs
+            quitting = true;
             TurnOffSafely();
+            if (autoUpdate != null) autoUpdate.PrepareQuit();   // counted before the last report goes out
             Usage.Flush();
             gate.Stop();
             if (settingsWin != null && !settingsWin.IsDisposed) settingsWin.Close();
             tray.Visible = false;
             tray.Dispose();
             BlankCursor.Reset();
-            ExitThread();
+            QuitWithUpdate(ExitThread);   // «Tự cập nhật»: a known update is installed now (YC-036)
         }
 
         // ---- start-up switches (also used by the self-tests to photograph each state) ----

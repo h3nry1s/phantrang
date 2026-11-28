@@ -56,6 +56,7 @@ namespace PhanTrang
             new[] { "clearKey", "Phím xoá hết nét", "key.clear", "" },
             new[] { "interactKeeps", "Con trỏ khi giữ phím", "interactKeeps", "" },
             new[] { "quickButton", "Nút bật nhanh ở góc màn hình", "quickButton", "" },
+            new[] { "autoUpdate", "Tự cập nhật", "autoUpdate", "Tải bản mới ngầm, cài khi tắt app" },   // only a Store copy (YC-036)
             new[] { "places", "Đặt lại vị trí thanh", "toolbarX toolbarY toolbarScreen typeX typeY typeSize", "" },
             new[] { "reset", "Đặt lại toàn bộ cài đặt", "", "Mở cùng Windows giữ nguyên" },
         };

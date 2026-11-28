@@ -35,6 +35,24 @@ namespace PhanTrang
             return TextRenderer.MeasureText(s, f, new Size(width, int.MaxValue), flags);
         }
 
+        /// <summary>The tallest Vietnamese line this font can draw with <see cref="Text"/> (stacked marks above, ạ ợ g y below).</summary>
+        public const string TallSample = "Ẫẫ Ặặ Ợợ Ụụ gjpqy";
+
+        /// <summary>
+        /// One line's height for <see cref="Text"/> (GDI), from GDI's own measure: taller than Font.Height (GDI+ line
+        /// spacing) for the bundled fonts, so a rectangle of Font.Height cuts off the bottom of g, y, ạ, ợ, ụ.
+        /// </summary>
+        public static int LineHeight(Font f)
+        {
+            string key = f.FontFamily.Name + "/" + f.Size.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + (int)f.Style + "/" + (int)f.Unit;
+            int h;
+            lock (lineHeights) if (lineHeights.TryGetValue(key, out h)) return h;
+            h = Math.Max(f.Height, Measure(TallSample, f).Height);
+            lock (lineHeights) lineHeights[key] = h;
+            return h;
+        }
+        static readonly System.Collections.Generic.Dictionary<string, int> lineHeights = new System.Collections.Generic.Dictionary<string, int>();
+
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
         /// <summary>Ask Windows 11 to draw smooth rounded corners on a borderless window (no jagged Region).</summary>

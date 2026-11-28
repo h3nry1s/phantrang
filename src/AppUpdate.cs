@@ -78,3 +78,73 @@ namespace PhanTrang
         }
     }
 }
+
+namespace PhanTrang
+{
+    /// <summary>«Tự cập nhật»: checks the Store in the background, the small notice, installing on quit.</summary>
+    sealed partial class TeacherApp
+    {
+        AutoUpdater autoUpdate;
+        UpdateNotice notice;
+        System.Windows.Forms.Timer autoTimer;
+        bool quitting;
+
+        /// <summary>The one hook in the constructor. A copy not from the Store, or the setting off, never asks the Store anything.</summary>
+        void StartAutoUpdate()
+        {
+            autoUpdate = new AutoUpdater(StoreUpdate.RealAuto(), new AutoUi(this), () => Settings.AutoUpdate, Usage.Count, Clock.Now);
+            autoTimer = new System.Windows.Forms.Timer { Interval = (int)(AutoUpdater.TickSeconds * 1000) };
+            autoTimer.Tick += (s, e) => autoUpdate.Tick(Clock.Now);
+            autoTimer.Start();
+        }
+
+        /// <summary>Teaching or busy: no notice now.</summary>
+        bool UpdateBusy { get { return on || menuOpen || dialogOpen || updating || cards.Count > 0; } }
+
+        /// <summary>
+        /// Called by Quit once everything else is put away: installs a known update (see <see cref="AutoUpdater.OnQuit"/>),
+        /// then 'exit'. Windows closes the app itself while installing; at most 10 minutes otherwise.
+        /// </summary>
+        void QuitWithUpdate(Action exit)
+        {
+            if (autoTimer != null) autoTimer.Stop();
+            bool done = false;
+            Action once = () => { if (done) return; done = true; exit(); };
+            if (autoUpdate == null || autoUpdate.State != AutoUpdater.Phase.Installing) { once(); return; }
+            After(10 * 60 * 1000, once);
+            autoUpdate.OnQuit().ContinueWith(t => Post(once));
+        }
+
+        sealed class AutoUi : IAutoUpdateUi
+        {
+            readonly TeacherApp app;
+            readonly UpdateUi owner;
+
+            public AutoUi(TeacherApp app) { this.app = app; owner = new UpdateUi(app); }
+
+            public bool Busy { get { return app.UpdateBusy || app.quitting; } }
+
+            public void ShowNotice(bool mandatory)
+            {
+                HideNotice();
+                var screen = Screen.PrimaryScreen;
+                float k = (float)Math.Max(1, Win32.ScreenAtCursor().Scale);
+                var n = new UpdateNotice(mandatory, k);
+                n.Answered += now => { var a = app.autoUpdate; if (a != null) { var answering = a.Answer(now, Clock.Now); } };   // never throws
+                n.Place(screen.WorkingArea);
+                app.notice = n;
+                n.Show();
+            }
+
+            public void HideNotice()
+            {
+                var n = app.notice;
+                app.notice = null;
+                if (n != null && !n.IsDisposed) { n.Close(); n.Dispose(); }
+            }
+
+            public IntPtr BeginOwner() { return owner.BeginOwner(); }
+            public void EndOwner() { owner.EndOwner(); }
+        }
+    }
+}

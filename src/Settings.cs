@@ -206,6 +206,8 @@ namespace PhanTrang
         /// <summary>The round quick-start button while Phấn Trắng is off.</summary>
         public static bool QuickButton { get { return Flag("quickButton", true); } set { SetFlag("quickButton", value); } }
         public static bool Sound { get { return Flag("sound", true); } set { SetFlag("sound", value); } }
+        /// <summary>«Tự cập nhật»: a Store copy checks for, downloads and installs its updates by itself (YC-036).</summary>
+        public static bool AutoUpdate { get { return Flag("autoUpdate", true); } set { SetFlag("autoUpdate", value); } }
         public static bool ToolbarAlways { get { return Flag("toolbarAlways", true); } set { SetFlag("toolbarAlways", value); } }
         public static bool ToolbarLabels { get { return Flag("toolbarLabels", true); } set { SetFlag("toolbarLabels", value); } }
         /// <summary>A "Thoát" button at the end of the toolbar that closes Phấn Trắng completely (tray icon too).</summary>

@@ -264,6 +264,7 @@ namespace PhanTrang
             d["interactKeeps"] = p => p.Row(T("interactKeeps"), H("interactKeeps"),
                 Segments(new[] { "Chuột", "Viên phấn" }, Settings.InteractKeepsPointer ? 1 : 0, i => Settings.InteractKeepsPointer = i == 1));
             d["quickButton"] = p => p.Row(T("quickButton"), H("quickButton"), Switch(Settings.QuickButton, v => Settings.QuickButton = v));
+            d["autoUpdate"] = p => p.Row(T("autoUpdate"), H("autoUpdate"), Switch(Settings.AutoUpdate, v => Settings.AutoUpdate = v));
             d["places"] = p => p.Row(T("places"), H("places"), Chip("Đặt lại", Settings.ResetPlaces));
             d["reset"] = p => p.Row(T("reset"), H("reset"), Chip("Đặt lại…", () =>
             {

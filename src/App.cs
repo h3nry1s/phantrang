@@ -96,6 +96,7 @@ namespace PhanTrang
             quick.Clicked += () => Post(TurnOn);
             Startup(args);
             Usage.Start();
+            StartAutoUpdate();   // «Tự cập nhật» (YC-036): only a Store copy, only when the setting is on
         }
 
         /// <summary>Runs 'a' on the UI thread after 'ms' milliseconds.</summary>

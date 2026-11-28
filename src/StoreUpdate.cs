@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Windows.Foundation;
+using ApiInformation = Windows.Foundation.Metadata.ApiInformation;
 using Windows.Services.Store;
 
 namespace PhanTrang
@@ -159,7 +160,10 @@ namespace PhanTrang
         /// <summary>The Microsoft Store itself (Windows.Services.Store). Only touched when the app has a package identity.</summary>
         public static IStoreUpdater Real() { return new StoreApi(); }
 
-        sealed class StoreApi : IStoreUpdater
+        /// <summary>The same, for «Tự cập nhật» (checks without a dialog, silent download where Windows has it).</summary>
+        public static IStoreAutoUpdater RealAuto() { return new StoreApi(); }
+
+        sealed class StoreApi : IStoreUpdater, IStoreAutoUpdater
         {
             // object, not StoreContext: the WinRT types are loaded only when the Store is really asked
             object context, updates;
@@ -169,6 +173,54 @@ namespace PhanTrang
             public Task<int> CountUpdatesAsync() { return Count(); }
 
             public Task<InstallResult> InstallAsync(IntPtr owner, Action started) { return Install(owner, started); }
+
+            public Task<StoreCheck> CheckAsync() { return Check(); }
+
+            public Task<bool> SilentDownloadAsync() { return Silent(false); }
+
+            public Task<bool> SilentInstallAsync() { return Silent(true); }
+
+            public bool CanSilent()
+            {
+                try { return SilentAllowed(); }
+                catch (Exception e) { Log.Write("tự cập nhật: không hỏi được tải ngầm: " + e.Message); return false; }
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            async Task<StoreCheck> Check()
+            {
+                var ctx = StoreContext.GetDefault();
+                context = ctx;
+                IReadOnlyList<StorePackageUpdate> list = await Done(ctx.GetAppAndOptionalStorePackageUpdatesAsync());
+                updates = list;
+                bool mandatory = false;
+                foreach (var u in list) if (u.Mandatory) mandatory = true;
+                return new StoreCheck { Count = list.Count, Mandatory = mandatory };
+            }
+
+            // TrySilent… and CanSilentlyDownloadStorePackageUpdates came with Windows 10 1803 (build 17134); asked by name
+            // so an older Windows simply says no instead of failing to load the method
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            bool SilentAllowed()
+            {
+                const string type = "Windows.Services.Store.StoreContext";
+                if (!ApiInformation.IsMethodPresent(type, "TrySilentDownloadStorePackageUpdatesAsync")
+                    || !ApiInformation.IsMethodPresent(type, "TrySilentDownloadAndInstallStorePackageUpdatesAsync")
+                    || !ApiInformation.IsPropertyPresent(type, "CanSilentlyDownloadStorePackageUpdates")) return false;
+                var ctx = (StoreContext)(context ?? (context = StoreContext.GetDefault()));
+                return ctx.CanSilentlyDownloadStorePackageUpdates;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            async Task<bool> Silent(bool install)
+            {
+                var ctx = (StoreContext)context;
+                var list = (IReadOnlyList<StorePackageUpdate>)updates;
+                if (ctx == null || list == null || list.Count == 0) return false;
+                var result = await Done(install ? ctx.TrySilentDownloadAndInstallStorePackageUpdatesAsync(list) : ctx.TrySilentDownloadStorePackageUpdatesAsync(list));
+                if (result.OverallState != StorePackageUpdateState.Completed) Log.Write("tự cập nhật: " + (install ? "cài" : "tải") + " ngầm: " + result.OverallState);
+                return result.OverallState == StorePackageUpdateState.Completed;
+            }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             async Task<int> Count()

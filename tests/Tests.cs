@@ -2663,7 +2663,7 @@ static class T
             Eq("basic advanced about", string.Join(" ", SettingsPages.Pages.Select(p => p[0])), "trang");
             Eq("Cơ bản|Nâng cao|Giới thiệu", string.Join("|", SettingsPages.Pages.Select(p => p[1])), "tên trang");
             Eq("launch layout barSize pointer pointerSize sound interactKey toggleKey stats", string.Join(" ", SettingsPages.BasicRows.Select(r => r[0])), "Cơ bản");
-            Eq("toolbarAlways labels dim shadow typeLines vanish stamps boardKey clearKey interactKeeps quickButton places reset",
+            Eq("toolbarAlways labels dim shadow typeLines vanish stamps boardKey clearKey interactKeeps quickButton autoUpdate places reset",
                 string.Join(" ", SettingsPages.AdvancedRows.Select(r => r[0])), "Nâng cao");
             Eq("reset", SettingsPages.AdvancedRows.Last()[0], "Đặt lại cuối Nâng cao");
             Eq(0, SettingsPages.RowsOf(SettingsPages.About).Length, "Giới thiệu không có hàng cài đặt");
@@ -3049,6 +3049,252 @@ static class T
             }
             finally { solid.DestroyHandle(); through.DestroyHandle(); }
         });
+        Console.WriteLine("\nTự cập nhật từ Microsoft Store (YC-036)");
+        Func<FakeAutoStore, FakeAutoUi, bool, List<string>, AutoUpdater> auto = (st, u, on, counts) => new AutoUpdater(st, u, () => on, counts.Add, 0);
+        Action<AutoUpdater, double, double> ticks = (a, from, to) => { for (double t = from; t <= to; t += AutoUpdater.TickSeconds) a.Tick(t).Wait(); };
+        var noticeType = typeof(ClassBook).Assembly.GetType("PhanTrang.UpdateNotice", true);
+        var anyCtor = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        Run("không hỏi Store lúc khởi động; hỏi sau 90 giây rồi mỗi 6 giờ; không có bản mới thì im lặng", () =>
+        {
+            var st = new FakeAutoStore(); var u = new FakeAutoUi(); var counts = new List<string>();
+            var a = auto(st, u, true, counts);
+            ticks(a, 0, 60);
+            Eq(0, st.Checks, "chưa hỏi trong lúc mở app");
+            ticks(a, 90, 120);
+            Eq(1, st.Checks, "hỏi một lần sau 90 giây");
+            ticks(a, 150, 3 * 3600);
+            Eq(1, st.Checks, "không hỏi lại trước 6 giờ");
+            ticks(a, 90 + AutoUpdater.Every, 90 + AutoUpdater.Every + 30);
+            Eq(2, st.Checks, "hỏi lại sau 6 giờ");
+            Eq(0, u.Shown.Count, "không có bản mới: không báo");
+            Eq(AutoUpdater.CountCheck + " " + AutoUpdater.CountCheck, string.Join(" ", counts), "chỉ đếm lần kiểm tra");
+            Check(!a.InstallsOnQuit, "không có gì để cài khi tắt");
+        });
+        Run("không phải bản Store (exe rời) hoặc đã tắt «Tự cập nhật»: không hỏi Store, không báo, không cài", () =>
+        {
+            foreach (bool store in new[] { false, true })
+            {
+                var st = new FakeAutoStore { Identity = store, Updates = 1 }; var u = new FakeAutoUi(); var counts = new List<string>();
+                var a = auto(st, u, !store, counts);   // exe rời: cài đặt bật; bản Store: cài đặt tắt
+                ticks(a, 0, 2 * AutoUpdater.Every);
+                Eq(0, st.Checks, (store ? "đã tắt" : "exe rời") + ": không hỏi Store");
+                Eq(0, u.Shown.Count + counts.Count, "không báo, không đếm");
+                Check(!a.PrepareQuit(), "không cài khi tắt");
+                a.OnQuit().Wait();
+                Eq(0, st.SilentInstalls + st.Installs, "không cài gì");
+            }
+        });
+        Run("có bản mới: tải ngầm (nếu Windows cho), báo khi rảnh, «Cài khi tắt app» thì cài ngầm lúc thoát", () =>
+        {
+            var st = new FakeAutoStore { Updates = 1 }; var u = new FakeAutoUi(); var counts = new List<string>();
+            var a = auto(st, u, true, counts);
+            u.Busy = true;
+            ticks(a, 90, 1800);
+            Eq(1, st.SilentDownloads, "tải ngầm ngay khi thấy");
+            Check(a.Downloaded, "đã tải");
+            Eq(0, u.Shown.Count, "đang dạy (bật bảng, đang viết…): không báo");
+            u.Busy = false;
+            a.Tick(1830).Wait();
+            Eq(0, u.Shown.Count, "chờ thêm một nhịp yên");
+            a.Tick(1860).Wait();
+            Eq("thường", string.Join(",", u.Shown), "báo một lần, loại thường");
+            Eq(AutoUpdater.Phase.Asked, a.State, "đang hỏi");
+            a.Answer(false, 1870).Wait();
+            Eq(1, u.Hidden, "ẩn thông báo sau khi chọn");
+            Eq(AutoUpdater.Phase.Later, a.State, "chờ tắt app");
+            ticks(a, 1900, 1900 + 2 * AutoUpdater.Every);
+            Eq(1, u.Shown.Count, "bản thường: không nhắc lại");
+            Eq(0, st.Installs + st.SilentInstalls, "không tự cài giữa giờ");
+            Check(a.PrepareQuit(), "thoát: sẽ cài");
+            a.OnQuit().Wait();
+            Eq(1, st.SilentInstalls, "cài ngầm khi thoát");
+            Eq(0, st.Installs, "không cần hộp Store");
+            Eq(0, u.Owners, "không mở cửa sổ nào");
+            Eq(string.Join(" ", new[] { AutoUpdater.CountCheck, AutoUpdater.CountFound, AutoUpdater.CountLater, AutoUpdater.CountInstall }), string.Join(" ", counts), "đếm usage");
+        });
+        Run("thông báo không chen vào giờ dạy: bật Phấn Trắng thì ẩn, không trả lời thì tự ẩn; vẫn cài ngầm khi thoát", () =>
+        {
+            var st = new FakeAutoStore { Updates = 1 }; var u = new FakeAutoUi(); var counts = new List<string>();
+            var a = auto(st, u, true, counts);
+            ticks(a, 90, 150);
+            Eq(1, u.Shown.Count, "báo khi rảnh");
+            u.Busy = true;
+            a.Tick(180).Wait();
+            Eq(1, u.Hidden, "bật bảng: ẩn ngay");
+            u.Busy = false;
+            ticks(a, 210, 210 + AutoUpdater.Every - 60);
+            Eq(1, u.Shown.Count, "không hiện lại ngay sau đó");
+            ticks(a, 210 + AutoUpdater.Every, 210 + AutoUpdater.Every + 90);
+            Eq(2, u.Shown.Count, "nhắc lại sau 6 giờ");
+            ticks(a, 210 + AutoUpdater.Every + 120, 210 + AutoUpdater.Every + 400);
+            Eq(2, u.Hidden, "không trả lời: tự ẩn");
+            Check(a.PrepareQuit(), "không chọn gì vẫn cài ngầm khi thoát");
+            a.OnQuit().Wait();
+            Eq(1, st.SilentInstalls, "cài ngầm");
+            Check(!counts.Contains(AutoUpdater.CountLater), "không bấm thì không đếm later");
+        });
+        Run("Windows không có tải ngầm (trước 1803 hoặc Store tắt tự cập nhật): chỉ cài khi thầy cô đồng ý, bằng hộp của Store", () =>
+        {
+            foreach (bool chooseLater in new[] { false, true })
+            {
+                var st = new FakeAutoStore { Updates = 1, Silent = false }; var u = new FakeAutoUi(); var counts = new List<string>();
+                var a = auto(st, u, true, counts);
+                ticks(a, 90, 150);
+                Eq(0, st.SilentDownloads, "không tải ngầm");
+                Eq(1, u.Shown.Count, "vẫn báo");
+                if (chooseLater) a.Answer(false, 160).Wait();
+                Eq(chooseLater, a.PrepareQuit(), "thoát: chỉ cài khi đã chọn «Cài khi tắt app»");
+                a.OnQuit().Wait();
+                Eq(0, st.SilentInstalls, "không cài ngầm");
+                Eq(chooseLater ? 1 : 0, st.Installs, "hộp Store khi thoát");
+                Eq(0, u.Owners, "trả lại cửa sổ chủ");
+            }
+        });
+        Run("«Cài ngay»: hộp Store, cửa sổ chủ trả lại khi bắt đầu tải; huỷ hoặc lỗi thì quay về «cài khi tắt»", () =>
+        {
+            var st = new FakeAutoStore { Updates = 1 }; var u = new FakeAutoUi(); var counts = new List<string>();
+            var a = auto(st, u, true, counts);
+            ticks(a, 90, 150);
+            a.Answer(true, 160).Wait();
+            Eq(1, st.Installs, "hỏi Store cài");
+            Eq(u.Handle, st.Owner, "hộp Store có cửa sổ chủ");
+            Eq(0, u.Owners, "trả lại bảng");
+            Eq(AutoUpdater.Phase.Installing, a.State, "Windows sẽ đóng app để cài");
+            Check(counts.Contains(AutoUpdater.CountInstall), "đếm install");
+            st = new FakeAutoStore { Updates = 1, Result = InstallResult.Canceled }; u = new FakeAutoUi(); counts = new List<string>();
+            a = auto(st, u, true, counts);
+            ticks(a, 90, 150);
+            a.Answer(true, 160).Wait();
+            Eq(AutoUpdater.Phase.Later, a.State, "huỷ: cài khi tắt");
+            st.InstallThrows = true;
+            a = auto(st, u, true, counts);
+            ticks(a, 90, 150);
+            a.Answer(true, 160).Wait();
+            Eq(AutoUpdater.Phase.Later, a.State, "Store lỗi: không đổ app, cài khi tắt");
+            Eq(0, u.Owners, "trả lại bảng cả khi lỗi");
+        });
+        Run("bản bắt buộc: báo «Cài ngay» trước, vẫn không ép giữa giờ, nhắc lại sau 6 giờ", () =>
+        {
+            var st = new FakeAutoStore { Updates = 2, Mandatory = true }; var u = new FakeAutoUi(); var counts = new List<string>();
+            var a = auto(st, u, true, counts);
+            u.Busy = true;
+            ticks(a, 90, 4 * 3600);
+            Eq(0, u.Shown.Count + st.Installs + st.SilentInstalls, "đang dạy: không báo, không cài");
+            u.Busy = false;
+            ticks(a, 4 * 3600 + 30, 4 * 3600 + 60);
+            Eq("bắt buộc", string.Join(",", u.Shown), "báo bắt buộc");
+            a.Answer(false, 4 * 3600 + 70).Wait();
+            ticks(a, 4 * 3600 + 100, 4 * 3600 + 100 + AutoUpdater.Every + 90);
+            Eq(2, u.Shown.Count, "bắt buộc: nhắc lại sau 6 giờ");
+            Eq(0, st.Installs + st.SilentInstalls, "không tự cài");
+            using (var f = (System.Windows.Forms.Form)Activator.CreateInstance(noticeType, anyCtor, null, new object[] { true, 1f }, null))
+            {
+                Eq(AutoUpdater.NowButton, ((System.Windows.Forms.Control)noticeType.GetField("First").GetValue(f)).Text, "bắt buộc: «Cài ngay» đứng trước");
+                Eq(AutoUpdater.MandatoryTitle, (string)noticeType.GetProperty("TitleText").GetValue(f, null), "tiêu đề bắt buộc");
+            }
+            using (var f = (System.Windows.Forms.Form)Activator.CreateInstance(noticeType, anyCtor, null, new object[] { false, 1f }, null))
+                Eq(AutoUpdater.LaterButton, ((System.Windows.Forms.Control)noticeType.GetField("First").GetValue(f)).Text, "thường: «Cài khi tắt app» đứng trước");
+        });
+        Run("lỗi mạng khi hỏi Store: không báo gì, thử lại sau 1 giờ; tải ngầm lỗi vẫn báo", () =>
+        {
+            var st = new FakeAutoStore { Updates = 1, CheckThrows = true }; var u = new FakeAutoUi(); var counts = new List<string>();
+            var a = auto(st, u, true, counts);
+            ticks(a, 90, 90 + AutoUpdater.RetryAfter - 30);
+            Eq(1, st.Checks, "một lần");
+            Eq(0, u.Shown.Count, "không báo lỗi cho thầy cô");
+            st.CheckThrows = false; st.DownloadThrows = true;
+            ticks(a, 90 + AutoUpdater.RetryAfter, 90 + AutoUpdater.RetryAfter + 90);
+            Eq(2, st.Checks, "thử lại sau 1 giờ");
+            Check(!a.Downloaded, "tải ngầm lỗi");
+            Eq(1, u.Shown.Count, "vẫn báo có bản mới");
+        });
+        Run("hàng «Tự cập nhật» ở Nâng cao: bật sẵn, lưu caidat.ini; khoá usage hợp lệ", () =>
+        {
+            Eq("Tự cập nhật", SettingsPages.Title("autoUpdate"), "tên hàng");
+            Eq("Tải bản mới ngầm, cài khi tắt app", SettingsPages.Help("autoUpdate"), "một dòng giải thích");
+            string folder = Path.Combine(Tmp, "tu-cap-nhat");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "caidat.ini"), "usageStats=0\r\n", Encoding.UTF8);
+            Settings.Dir = folder;
+            try
+            {
+                Settings.Load();
+                Check(Settings.AutoUpdate, "mặc định bật");
+                Settings.AutoUpdate = false;
+                Check(File.ReadAllText(Path.Combine(folder, "caidat.ini")).Contains("autoUpdate=0"), "ghi vào caidat.ini");
+                Settings.Load();
+                Check(!Settings.AutoUpdate, "đọc lại");
+            }
+            finally { Settings.Dir = null; Settings.Load(); }
+            foreach (var key in new[] { AutoUpdater.CountCheck, AutoUpdater.CountFound, AutoUpdater.CountInstall, AutoUpdater.CountLater })
+                Check(Usage.ValidKey(key), "khoá usage hợp lệ: " + key);
+        });
+
+        Console.WriteLine("\nChữ không mất phần dưới (ạ ợ ụ g y) ở phần cập nhật và Cài đặt (YC-036)");
+        var tallTexts = new[] { StoreUpdate.Checking, "Phấn Trắng 1.3.1", "Miễn phí, không quảng cáo", "Thanh công cụ, Lớp học, phóng to, hai màn hình", "Kiểm tra bản mới",
+            AutoUpdater.Title, AutoUpdater.MandatoryTitle, AutoUpdater.LaterButton, AutoUpdater.NowButton, "ạ ợ ụ g y Ặ Ẫ" };
+        Run("chiều cao một dòng lấy từ số đo của phông (GDI), đủ cho chữ cao nhất ở 80 %, 100 %, 125 %, 150 %", () =>
+        {
+            foreach (float k in new[] { 0.8f, 1f, 1.25f, 1.5f })
+                foreach (var font in new[] { Ui.ItemTitle(k), Ui.Caption(k), Ui.Body(k), Ui.Button(k), Fonts.Get("uiBold", 22 * k) })
+                    using (font)
+                        foreach (var s in tallTexts)
+                            Check(Ui.LineHeight(font) >= Ui.Measure(s, font).Height, "«" + s + "» ở k=" + k + ", " + font.Size + "px: dòng " + Ui.LineHeight(font) + " < chữ " + Ui.Measure(s, font).Height);
+        });
+        Run("viên «Cập nhật: …» trên thanh công cụ đủ cao cho chữ (cỡ nhỏ đến 150 %)", () =>
+        {
+            using (var bmp = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(bmp))
+                foreach (double k in new[] { 0.8, 1, 1.25, 1.5 })
+                    foreach (bool bold in new[] { true, false })
+                        using (var f = Fonts.Get(bold ? "uiSemi" : "ui", (float)Math.Round(13 * k)))
+                            foreach (var s in new[] { "Cập nhật: " + StoreUpdate.Checking, StoreUpdate.Downloading })
+                            {
+                                var size = g.MeasureString(s, f, PointF.Empty, StringFormat.GenericTypographic);
+                                Check(Math.Max(size.Height, f.GetHeight(g)) <= Math.Round(32 * k), "k=" + k + ": chữ cao " + size.Height + " trong viên " + Math.Round(32 * k));
+                            }
+        });
+        Run("thông báo bản mới: ô tiêu đề và lời ≥ chiều cao chữ đo được, nút nằm trong khung, ở mọi cỡ", () =>
+        {
+            foreach (float k in new[] { 0.8f, 1f, 1.25f, 1.5f })
+                foreach (bool mandatory in new[] { false, true })
+                    using (var f = (System.Windows.Forms.Form)Activator.CreateInstance(noticeType, anyCtor, null, new object[] { mandatory, k }, null))
+                    {
+                        var title = (Rectangle)noticeType.GetField("TitleRect").GetValue(f);
+                        var body = (Rectangle)noticeType.GetField("BodyRect").GetValue(f);
+                        using (var tf = Ui.ItemTitle(k)) using (var bf = Ui.Body(k))
+                        {
+                            string tt = (string)noticeType.GetProperty("TitleText").GetValue(f, null), bt = (string)noticeType.GetProperty("BodyText").GetValue(f, null);
+                            Check(title.Height >= Ui.Measure(tt, tf, title.Width, true).Height && title.Height >= Ui.LineHeight(tf), "tiêu đề đủ cao ở k=" + k);
+                            Check(body.Height >= Ui.Measure(bt, bf, body.Width, true).Height && body.Height >= Ui.LineHeight(bf), "lời đủ cao ở k=" + k);
+                        }
+                        foreach (var name in new[] { "First", "Second" })
+                        {
+                            var b = (System.Windows.Forms.Control)noticeType.GetField(name).GetValue(f);
+                            Check(f.ClientRectangle.Contains(b.Bounds), name + " nằm trong khung ở k=" + k);
+                            Check(b.Top >= body.Bottom, name + " dưới lời");
+                            using (var bf = Ui.Button(k)) Check(b.Height >= Ui.LineHeight(bf), "nút đủ cao cho chữ");
+                        }
+                    }
+        });
+        Run("Cài đặt (Giới thiệu, Cơ bản, Nâng cao): không hàng nào cắt mất phần dưới chữ, cả ở 125 % và 150 %", () => inSettingsWindow("yc036-chu", (win, type, body) =>
+        {
+            foreach (var page in new[] { SettingsPages.About, SettingsPages.Basic, SettingsPages.Advanced })
+            {
+                type.GetMethod("ShowPage").Invoke(win, new object[] { page });
+                var card = body.Controls[0].Controls.Cast<System.Windows.Forms.Control>().First(c => c.GetType().Name == "SettingsCard");
+                var cut = (List<string>)card.GetType().GetMethod("Clipped").Invoke(card, null);
+                Check(cut.Count == 0, page + ": chữ bị cắt: " + string.Join(" / ", cut));
+            }
+            var cardType = typeof(ClassBook).Assembly.GetType("PhanTrang.SettingsCard", true);
+            foreach (float k in new[] { 1.25f, 1.5f })
+                using (var c = (System.Windows.Forms.Control)Activator.CreateInstance(cardType, anyCtor, null, new object[] { (int)(700 * k), k }, null))
+                {
+                    foreach (var s in tallTexts) cardType.GetMethod("AddRow").Invoke(c, new object[] { s, "Miễn phí, không quảng cáo · ạ ợ ụ g y", new System.Windows.Forms.Label { Width = 40, Height = 10 }, null, null });
+                    var cut = (List<string>)cardType.GetMethod("Clipped").Invoke(c, null);
+                    Check(cut.Count == 0, "k=" + k + ": " + string.Join(" / ", cut));
+                }
+        }));
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
@@ -3097,4 +3343,48 @@ sealed class FakeUpdateUi : IUpdateUi
         Opened.Add(address);
         return true;
     }
+}
+
+/// <summary>The Microsoft Store for the «Tự cập nhật» tests: answers at once, never really asks the Store.</summary>
+sealed class FakeAutoStore : IStoreAutoUpdater
+{
+    public bool Identity = true, Silent = true, Mandatory, CheckThrows, DownloadThrows, InstallThrows;
+    public int Updates, Checks, SilentDownloads, SilentInstalls, Installs;
+    public InstallResult Result = InstallResult.Completed;
+    public IntPtr Owner;
+    public bool HasIdentity { get { return Identity; } }
+    public System.Threading.Tasks.Task<StoreCheck> CheckAsync()
+    {
+        Checks++;
+        if (CheckThrows) throw new System.Net.WebException("không có mạng");
+        return System.Threading.Tasks.Task.FromResult(new StoreCheck { Count = Updates, Mandatory = Mandatory });
+    }
+    public bool CanSilent() { return Silent; }
+    public System.Threading.Tasks.Task<bool> SilentDownloadAsync()
+    {
+        SilentDownloads++;
+        if (DownloadThrows) throw new System.Runtime.InteropServices.COMException("Store lỗi", unchecked((int)0x80004005));
+        return System.Threading.Tasks.Task.FromResult(true);
+    }
+    public System.Threading.Tasks.Task<bool> SilentInstallAsync() { SilentInstalls++; return System.Threading.Tasks.Task.FromResult(true); }
+    public System.Threading.Tasks.Task<InstallResult> InstallAsync(IntPtr owner, Action started)
+    {
+        Installs++; Owner = owner;
+        if (InstallThrows) throw new System.Runtime.InteropServices.COMException("Store lỗi", unchecked((int)0x80004005));
+        started();
+        return System.Threading.Tasks.Task.FromResult(Result);
+    }
+}
+
+/// <summary>What «Tự cập nhật» shows, recorded instead of shown.</summary>
+sealed class FakeAutoUi : IAutoUpdateUi
+{
+    public bool Busy { get; set; }
+    public readonly List<string> Shown = new List<string>();
+    public int Hidden, Owners;
+    public readonly IntPtr Handle = new IntPtr(4343);
+    public void ShowNotice(bool mandatory) { Shown.Add(mandatory ? "bắt buộc" : "thường"); }
+    public void HideNotice() { Hidden++; }
+    public IntPtr BeginOwner() { Owners++; return Handle; }
+    public void EndOwner() { if (Owners > 0) Owners--; }
 }

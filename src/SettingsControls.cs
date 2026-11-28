@@ -311,20 +311,24 @@ namespace PhanTrang
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             BackColor = Theme.Cream;
             Width = width;
-            Height = Px(sub == null ? 44 : 64);
+            using (var tf = TitleFont()) using (var sf = Ui.Caption(k)) Height = Ui.LineHeight(tf) + Px(12) + (sub == null ? 0 : Px(4) + Ui.LineHeight(sf));
             AccessibleName = title;
             AccessibleRole = AccessibleRole.Grouping;
         }
 
         int Px(double v) { return (int)Math.Round(v * k); }
+        Font TitleFont() { return Fonts.Get("uiBold", 22 * k); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.Clear(BackColor);
-            using (var tf = Fonts.Get("uiBold", 22 * k)) Ui.Text(g, title, tf, Theme.Ink, new Rectangle(0, 0, Width, Px(32)), TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-            if (sub != null)
-                using (var sf = Ui.Caption(k)) Ui.Text(g, sub, sf, Theme.Dim, new Rectangle(0, Px(36), Width, Px(20)), TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            using (var tf = TitleFont()) using (var sf = Ui.Caption(k))
+            {
+                int th = Ui.LineHeight(tf);
+                Ui.Text(g, title, tf, Theme.Ink, new Rectangle(0, 0, Width, th), TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                if (sub != null) Ui.Text(g, sub, sf, Theme.Dim, new Rectangle(0, th + Px(4), Width, Ui.LineHeight(sf)), TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            }
         }
     }
 
@@ -359,7 +363,7 @@ namespace PhanTrang
             var line = new Line { Title = title, Desc = desc, Link = link, Open = open, Control = control, Top = lines.Count == 0 ? 0 : lines[lines.Count - 1].Top + lines[lines.Count - 1].Height };
             using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k))
             {
-                int textH = tf.Height + (desc == null && link == null ? 0 : Px(2) + df.Height);
+                int textH = Ui.LineHeight(tf) + (desc == null && link == null ? 0 : Px(2) + Ui.LineHeight(df));
                 line.Height = Math.Max(textH + Px(20), control.Height + Px(12));
             }
             lines.Add(line);
@@ -393,6 +397,24 @@ namespace PhanTrang
             return bad;
         }
 
+        /// <summary>
+        /// Titles and help lines whose drawn rectangle is shorter than the text's own GDI height (bottom of g, y, ạ, ợ cut off);
+        /// the rows draw in <see cref="Ui.LineHeight"/>, so the tests want none.
+        /// </summary>
+        public List<string> Clipped()
+        {
+            var bad = new List<string>();
+            using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k))
+                foreach (var l in lines)
+                {
+                    if (Ui.LineHeight(tf) < Ui.Measure(l.Title, tf).Height) bad.Add(l.Title);
+                    foreach (var s in new[] { l.Desc, l.Link }) if (s != null && Ui.LineHeight(df) < Ui.Measure(s, df).Height) bad.Add(s);
+                    int textH = Ui.LineHeight(tf) + (l.Desc == null && l.Link == null ? 0 : Px(2) + Ui.LineHeight(df));
+                    if (l.Height < textH) bad.Add(l.Title + " (hàng thấp hơn chữ)");
+                }
+            return bad;
+        }
+
         /// <summary>Every row as "title | help" (for the tests).</summary>
         public List<string> Rows() { return lines.Select(l => l.Title + " | " + (l.Desc ?? "") + (l.Link == null ? "" : " " + l.Link)).ToList(); }
 
@@ -407,9 +429,9 @@ namespace PhanTrang
         {
             using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k))
             {
-                int y = l.Top + (l.Height - (tf.Height + Px(2) + df.Height)) / 2 + tf.Height + Px(2);
+                int y = l.Top + (l.Height - (Ui.LineHeight(tf) + Px(2) + Ui.LineHeight(df))) / 2 + Ui.LineHeight(tf) + Px(2);
                 int x = l.Desc == null ? 0 : Ui.Measure(l.Desc, df).Width + Px(5);
-                return new Rectangle(x, y, Ui.Measure(l.Link, df).Width, df.Height);
+                return new Rectangle(x, y, Ui.Measure(l.Link, df).Width, Ui.LineHeight(df));
             }
         }
 
@@ -449,10 +471,10 @@ namespace PhanTrang
                 {
                     int w = TextWidth(l.Control);
                     bool help = l.Desc != null || l.Link != null;
-                    int y = l.Top + (l.Height - (tf.Height + (help ? Px(2) + df.Height : 0))) / 2;
+                    int y = l.Top + (l.Height - (Ui.LineHeight(tf) + (help ? Px(2) + Ui.LineHeight(df) : 0))) / 2;
                     g.DrawLine(rule, 0, l.Top, Width, l.Top);
-                    Ui.Text(g, l.Title, tf, Theme.Ink, new Rectangle(0, y, w, tf.Height), one);
-                    if (l.Desc != null) Ui.Text(g, l.Desc, df, Theme.Dim, new Rectangle(0, y + tf.Height + Px(2), w, df.Height), one);
+                    Ui.Text(g, l.Title, tf, Theme.Ink, new Rectangle(0, y, w, Ui.LineHeight(tf)), one);
+                    if (l.Desc != null) Ui.Text(g, l.Desc, df, Theme.Dim, new Rectangle(0, y + Ui.LineHeight(tf) + Px(2), w, Ui.LineHeight(df)), one);
                     if (l.Link != null)
                     {
                         var r = LinkRect(l);
