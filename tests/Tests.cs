@@ -2555,6 +2555,18 @@ static class T
                 }
             }
         });
+        Run("con trỏ trên thanh công cụ: cửa sổ đặc tự đặt mũi tên, cửa sổ xuyên thấu để yên", () =>
+        {
+            var solid = new GlassWindow(false);
+            var through = new GlassWindow(true);
+            try
+            {
+                var hit = new IntPtr(Win32.HitClient | (Win32.Wm.MouseMove << 16));
+                Eq(1L, (long)Win32.SendMessage(solid.Handle, Win32.Wm.SetCursor, solid.Handle, hit), "cửa sổ đặc trả lời WM_SETCURSOR");
+                Eq(0L, (long)Win32.SendMessage(through.Handle, Win32.Wm.SetCursor, through.Handle, hit), "cửa sổ xuyên thấu để DefWindowProc lo");
+            }
+            finally { solid.DestroyHandle(); through.DestroyHandle(); }
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);

@@ -25,8 +25,11 @@ namespace PhanTrang
         /// <summary>A message the owner answers itself (it then never reaches DefWindowProc); true when handled.</summary>
         public Func<Message, bool> Handles;
 
+        readonly bool solid;
+
         public GlassWindow(bool seeThrough)
         {
+            solid = !seeThrough;
             int ex = Win32.Ws.ExLayered | Win32.Ws.ExTopmost | Win32.Ws.ExToolWindow | Win32.Ws.ExNoActivate;
             if (seeThrough) ex |= Win32.Ws.ExTransparent;
             CreateHandle(new CreateParams { Caption = "PhanTrang", Style = Win32.Ws.Popup, ExStyle = ex, Width = 1, Height = 1 });
@@ -43,6 +46,14 @@ namespace PhanTrang
             if (h != null && h(m))
             {
                 m.Result = IntPtr.Zero;
+                return;
+            }
+            // The window class has no cursor, so without this the pointer kept whatever shape it last had:
+            // the spinning "app starting" one right after launch, or a resize arrow from the window behind.
+            if (solid && m.Msg == Win32.Wm.SetCursor && ((int)(long)m.LParam & 0xFFFF) == Win32.HitClient)
+            {
+                Win32.SetCursor(Win32.LoadCursor(IntPtr.Zero, new IntPtr(Win32.IdcArrow)));
+                m.Result = new IntPtr(1);
                 return;
             }
             var r = Received;

@@ -147,6 +147,10 @@ namespace PhanTrang
         [DllImport("user32.dll")] public static extern IntPtr CopyIcon(IntPtr icon);
         [DllImport("user32.dll")] public static extern bool SetSystemCursor(IntPtr cursor, uint id);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);
+        [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr instance, IntPtr id);
+        [DllImport("user32.dll")] public static extern IntPtr SetCursor(IntPtr cursor);
+        public const int IdcArrow = 32512, HitClient = 1;
+        [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr data, uint flags);
 
         // ---- timing & DPI ----
