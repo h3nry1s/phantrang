@@ -2522,8 +2522,8 @@ static class T
         {
             Eq("basic advanced about", string.Join(" ", SettingsPages.Pages.Select(p => p[0])), "trang");
             Eq("Cơ bản|Nâng cao|Giới thiệu", string.Join("|", SettingsPages.Pages.Select(p => p[1])), "tên trang");
-            Eq("launch layout barSize pointer sound interactKey toggleKey stats", string.Join(" ", SettingsPages.BasicRows.Select(r => r[0])), "Cơ bản");
-            Eq("toolbarAlways labels dim places quickButton shadow typeLines vanish stamps interactKeeps boardKey clearKey reset",
+            Eq("launch layout barSize pointer pointerSize sound interactKey toggleKey stats", string.Join(" ", SettingsPages.BasicRows.Select(r => r[0])), "Cơ bản");
+            Eq("toolbarAlways labels dim shadow typeLines vanish stamps boardKey clearKey interactKeeps quickButton places reset",
                 string.Join(" ", SettingsPages.AdvancedRows.Select(r => r[0])), "Nâng cao");
             Eq("reset", SettingsPages.AdvancedRows.Last()[0], "Đặt lại cuối Nâng cao");
             Eq(0, SettingsPages.RowsOf(SettingsPages.About).Length, "Giới thiệu không có hàng cài đặt");
@@ -2531,8 +2531,72 @@ static class T
             var titles = SettingsPages.BasicRows.Concat(SettingsPages.AdvancedRows).Select(r => r[1]).ToList();
             foreach (var gone in new[] { "Màu mực", "Bảng mặc định", "Độ dày nét", "Kiểu chữ", "Cỡ chữ", "Nét trên slide", "Bài giảng", "Hoàn tác" })
                 Check(!titles.Any(t => t.StartsWith(gone)), "đã bỏ hàng " + gone);
-            Check(SettingsPages.BasicRows.Length <= 8, "Cơ bản ≤ 8 hàng");
+            Check(SettingsPages.BasicRows.Length <= 9, "Cơ bản ≤ 9 hàng (8 của thiết kế + cỡ con trỏ)");
         });
+        Action<string, Action<System.Windows.Forms.Form, Type, System.Windows.Forms.Panel>> inSettingsWindow = (name, body) =>
+        {
+            string folder = Path.Combine(Tmp, name);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "caidat.ini"), "usageStats=0\r\nwelcomeShown=1\r\n", Encoding.UTF8);
+            Settings.Dir = folder;
+            try
+            {
+                Settings.Load();
+                var hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                var type = typeof(ClassBook).Assembly.GetType("PhanTrang.SettingsWindow", true);
+                var app = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(ClassBook).Assembly.GetType("PhanTrang.TeacherApp", true));
+                using (var win = (System.Windows.Forms.Form)Activator.CreateInstance(type, hidden, null, new[] { app }, null))
+                {
+                    win.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                    win.Location = new Point(-20000, -20000);
+                    win.ShowInTaskbar = false;
+                    win.Show();
+                    body(win, type, (System.Windows.Forms.Panel)type.GetField("body", hidden).GetValue(win));
+                    win.Close();
+                }
+            }
+            finally { Settings.Dir = null; Settings.Load(); }
+        };
+        Console.WriteLine("\nCài đặt đúng bản thiết kế 27/11 (YC-032)");
+        Run("thanh bên đúng 3 trang; mỗi hàng chỉ một dòng giải thích ở cỡ mặc định; đúng chữ của thiết kế", () => inSettingsWindow("yc032-hang", (win, type, body) =>
+        {
+            var hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            var rail = (System.Collections.IList)type.GetField("railItems", hidden).GetValue(win);
+            Eq(3, rail.Count, "thanh bên có 3 mục");
+            Eq("Cơ bản|Nâng cao|Giới thiệu", string.Join("|", rail.Cast<System.Windows.Forms.Control>().Select(c => c.Text)), "tên 3 mục");
+            foreach (var page in new[] { SettingsPages.Basic, SettingsPages.Advanced, SettingsPages.About })
+            {
+                type.GetMethod("ShowPage").Invoke(win, new object[] { page });
+                var flow = body.Controls[0];
+                var cards = flow.Controls.Cast<System.Windows.Forms.Control>().Where(c => c.GetType().Name == "SettingsCard").ToList();
+                Eq(1, cards.Count, page + ": một khối hàng, không có tiêu đề nhóm hay ghi chú xen giữa");
+                var lines = (List<string>)cards[0].GetType().GetMethod("Rows").Invoke(cards[0], null);
+                var over = (List<string>)cards[0].GetType().GetMethod("Overflowing").Invoke(cards[0], null);
+                Check(over.Count == 0, page + ": chữ tràn quá một dòng: " + string.Join(" / ", over));
+                Eq(SettingsPages.RowsOf(page).Length == 0 ? 3 : SettingsPages.RowsOf(page).Length, lines.Count, page + ": số hàng");
+                Eq(page == SettingsPages.Basic, ((System.Windows.Forms.Control)type.GetField("tryColumn", hidden).GetValue(win)).Visible, page + ": «Thử ngay» chỉ ở Cơ bản");
+            }
+            foreach (var r in SettingsPages.BasicRows.Concat(SettingsPages.AdvancedRows))
+                Check(r[3].IndexOf('\n') < 0 && r[3].Count(ch => ch == '.') <= 1, r[0] + ": giải thích một câu ngắn");
+            Eq("Gọn: nút ít dùng nằm trong Thêm", SettingsPages.Help("layout"), "chữ thiết kế: Thanh công cụ");
+            Eq("Hình và cỡ con trỏ cả lớp nhìn theo", SettingsPages.Help("pointer"), "chữ thiết kế: Con trỏ Chỉ");
+            Eq(null, SettingsPages.Help("toggleKey"), "phím tắt không còn đoạn hướng dẫn dài");
+            Eq("Những thứ thầy cô hay đổi. Mở đầu ở trang này.", SettingsPages.Subtitle(SettingsPages.Basic), "dòng dưới tiêu đề Cơ bản");
+        }));
+        Run("không kéo lên vô hạn: đổi trang khi đang cuộn vẫn mở ở đầu, vùng cuộn đúng bằng nội dung", () => inSettingsWindow("yc032-cuon", (win, type, body) =>
+        {
+            var show = type.GetMethod("ShowPage");
+            for (int round = 0; round < 6; round++)
+                foreach (var page in new[] { SettingsPages.Advanced, SettingsPages.Basic, SettingsPages.Advanced, SettingsPages.About })
+                {
+                    body.AutoScrollPosition = new Point(0, 100000);   // kéo xuống tận cuối rồi đổi trang (và Đặt lại toàn bộ cũng dựng lại trang)
+                    show.Invoke(win, new object[] { page });
+                    var flow = body.Controls[0];
+                    Eq(0, body.AutoScrollPosition.Y, page + ": mở ở đầu trang");
+                    Eq((int)Math.Round(22 * (float)type.GetField("k", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(win)), flow.Top, page + ": không có khoảng trống phía trên");
+                    Check(body.DisplayRectangle.Height <= Math.Max(body.ClientSize.Height, flow.Bottom + 2), page + ": vùng cuộn " + body.DisplayRectangle.Height + " ≤ nội dung " + flow.Bottom);
+                }
+        }));
         Run("id trang cũ (--page=pointer…) vẫn mở đúng trang mới", () =>
         {
             foreach (var pair in new[] { "general basic", "pointer basic", "keys basic", "lesson basic", "board advanced", "grade advanced", "about about",

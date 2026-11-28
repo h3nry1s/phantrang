@@ -299,61 +299,47 @@ namespace PhanTrang
             LetGo();
         }
     }
-
-    /// <summary>The top of a settings page: the section icon in a soft green circle, the title and a line on what it is for.</summary>
+    /// <summary>The top of a settings page: the title and one short line on what it is for.</summary>
     class PageHeader : Control
     {
-        readonly string icon, title, sub;
+        readonly string title, sub;
         readonly float k;
 
-        public PageHeader(string icon, string title, string sub, int width, float k)
+        public PageHeader(string title, string sub, int width, float k)
         {
-            this.icon = icon; this.title = title; this.sub = sub; this.k = k;
+            this.title = title; this.sub = sub; this.k = k;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             BackColor = Theme.Cream;
             Width = width;
-            Height = Math.Max(Px(56), TextHeight(width - Px(72))) + Px(14);
+            Height = Px(sub == null ? 44 : 64);
             AccessibleName = title;
             AccessibleRole = AccessibleRole.Grouping;
         }
 
         int Px(double v) { return (int)Math.Round(v * k); }
 
-        int TextHeight(int w)
-        {
-            using (var tf = Ui.Title(k)) using (var sf = Ui.Body(k))
-                return Ui.Measure(title, tf, w, true).Height + (sub == null ? 0 : Px(4) + Ui.Measure(sub, sf, w, true).Height);
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(BackColor);
-            int circle = Px(56), iconSize = 2 * Px(13);
-            using (var soft = new SolidBrush(Theme.GreenSoft)) g.FillEllipse(soft, 0, 0, circle, circle);
-            ToolIcons.Draw(g, icon, new Rectangle((circle - iconSize) / 2, (circle - iconSize) / 2, iconSize, iconSize), Theme.Green, false);
-            int x = Px(72), w = Width - x;
-            using (var tf = Ui.Title(k)) using (var sf = Ui.Body(k))
-            {
-                int titleH = Ui.Measure(title, tf, w, true).Height;
-                int subH = sub == null ? 0 : Ui.Measure(sub, sf, w, true).Height;
-                int y = Math.Max(0, (circle - titleH - (sub == null ? 0 : Px(4) + subH)) / 2);
-                Ui.Text(g, title, tf, Theme.Ink, new Rectangle(x, y, w, titleH), TextFormatFlags.WordBreak);
-                if (sub != null) Ui.Text(g, sub, sf, Theme.Dim, new Rectangle(x, y + titleH + Px(4), w, subH), TextFormatFlags.WordBreak);
-            }
-            using (var rule = new Pen(Theme.Line)) g.DrawLine(rule, 0, Height - 1, Width, Height - 1);
+            using (var tf = Fonts.Get("uiBold", 22 * k)) Ui.Text(g, title, tf, Theme.Ink, new Rectangle(0, 0, Width, Px(32)), TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            if (sub != null)
+                using (var sf = Ui.Caption(k)) Ui.Text(g, sub, sf, Theme.Dim, new Rectangle(0, Px(36), Width, Px(20)), TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
     }
 
-    /// <summary>A white rounded card of setting rows: title and explanation on the left, a control on the right, thin lines between rows.</summary>
+    /// <summary>
+    /// Setting rows as on the approved design (27/11): a thin rule above each row, the title and at most one line of help on the left,
+    /// a small control on the right. The help may end in a link («Xem chính sách»).
+    /// </summary>
     class SettingsCard : Control
     {
-        sealed class Line { public string Title, Desc; public Control Control; public int Top, Height; }
+        sealed class Line { public string Title, Desc, Link; public Action Open; public Control Control; public int Top, Height; }
 
         readonly List<Line> lines = new List<Line>();
         readonly float k;
         int hot = -1;
+        bool overLink;
 
         public SettingsCard(int width, float k)
         {
@@ -361,31 +347,24 @@ namespace PhanTrang
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             BackColor = Theme.Cream;
             Width = width;
-            Height = 2;
+            Height = 1;
         }
 
         int Px(double v) { return (int)Math.Round(v * k); }
-        int TextWidth(Control c) { return Width - c.Width - Px(58); }
+        int TextWidth(Control c) { return Width - c.Width - Px(24); }
 
-        int TextHeight(Line l, Font tf, Font df, out int titleH, out int descH)
+        public void AddRow(string title, string desc, Control control, string link = null, Action open = null)
         {
-            int w = TextWidth(l.Control);
-            titleH = Ui.Measure(l.Title, tf, w, true).Height;
-            descH = l.Desc == null ? 0 : Ui.Measure(l.Desc, df, w, true).Height;
-            return titleH + (l.Desc == null ? 0 : Px(3) + descH);
-        }
-
-        public void AddRow(string title, string desc, Control control)
-        {
-            var line = new Line { Title = title, Desc = desc, Control = control, Top = lines.Count == 0 ? 0 : lines[lines.Count - 1].Top + lines[lines.Count - 1].Height };
+            if (desc == "") desc = null;
+            var line = new Line { Title = title, Desc = desc, Link = link, Open = open, Control = control, Top = lines.Count == 0 ? 0 : lines[lines.Count - 1].Top + lines[lines.Count - 1].Height };
             using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k))
             {
-                int th, dh;
-                line.Height = Math.Max(TextHeight(line, tf, df, out th, out dh) + Px(30), control.Height + Px(24));
+                int textH = tf.Height + (desc == null && link == null ? 0 : Px(2) + df.Height);
+                line.Height = Math.Max(textH + Px(20), control.Height + Px(12));
             }
             lines.Add(line);
-            control.BackColor = Color.White;
-            control.Location = new Point(Width - control.Width - Px(18), line.Top + (line.Height - control.Height) / 2);
+            control.BackColor = Theme.Cream;
+            control.Location = new Point(Width - control.Width, line.Top + (line.Height - control.Height) / 2);
             if (control.AccessibleName == null) control.AccessibleName = title;
             control.MouseEnter += (s, e) => Hot(lines.IndexOf(line));
             Controls.Add(control);
@@ -393,38 +372,281 @@ namespace PhanTrang
             Invalidate();
         }
 
+        /// <summary>Changes the help line of the row holding <paramref name="control"/> (e.g. «4 dấu» after choosing stamps).</summary>
+        public void SetDesc(Control control, string desc)
+        {
+            var l = lines.FirstOrDefault(x => x.Control == control);
+            if (l != null) { l.Desc = desc; Invalidate(); }
+        }
+
+        /// <summary>Titles and help lines that do not fit on one line beside their control (the tests want none).</summary>
+        public List<string> Overflowing()
+        {
+            var bad = new List<string>();
+            using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k))
+                foreach (var l in lines)
+                {
+                    int w = TextWidth(l.Control);
+                    if (Ui.Measure(l.Title, tf).Width > w) bad.Add(l.Title);
+                    if (DescWidth(l, df) > w) bad.Add(l.Desc + (l.Link == null ? "" : " " + l.Link));
+                }
+            return bad;
+        }
+
+        /// <summary>Every row as "title | help" (for the tests).</summary>
+        public List<string> Rows() { return lines.Select(l => l.Title + " | " + (l.Desc ?? "") + (l.Link == null ? "" : " " + l.Link)).ToList(); }
+
+        int DescWidth(Line l, Font df)
+        {
+            int w = l.Desc == null ? 0 : Ui.Measure(l.Desc, df).Width;
+            if (l.Link != null) w += (w > 0 ? Px(5) : 0) + Ui.Measure(l.Link, df).Width;
+            return w;
+        }
+
+        Rectangle LinkRect(Line l)
+        {
+            using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k))
+            {
+                int y = l.Top + (l.Height - (tf.Height + Px(2) + df.Height)) / 2 + tf.Height + Px(2);
+                int x = l.Desc == null ? 0 : Ui.Measure(l.Desc, df).Width + Px(5);
+                return new Rectangle(x, y, Ui.Measure(l.Link, df).Width, df.Height);
+            }
+        }
+
         void Hot(int i) { if (i != hot) { hot = i; Invalidate(); } }
 
-        protected override void OnMouseMove(MouseEventArgs e) { Hot(lines.FindIndex(l => e.Y >= l.Top && e.Y < l.Top + l.Height)); base.OnMouseMove(e); }
-        protected override void OnMouseLeave(EventArgs e) { if (!ClientRectangle.Contains(PointToClient(Cursor.Position))) Hot(-1); base.OnMouseLeave(e); }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int i = lines.FindIndex(l => e.Y >= l.Top && e.Y < l.Top + l.Height);
+            Hot(i);
+            bool link = i >= 0 && lines[i].Link != null && LinkRect(lines[i]).Contains(e.Location);
+            if (link != overLink) { overLink = link; Cursor = link ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            var l = lines.FirstOrDefault(x => x.Link != null && LinkRect(x).Contains(e.Location));
+            if (l != null && l.Open != null) l.Open();
+            base.OnMouseClick(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (!ClientRectangle.Contains(PointToClient(Cursor.Position))) Hot(-1);
+            if (overLink) { overLink = false; Cursor = Cursors.Default; Invalidate(); }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            if (hot >= 0) using (var tint = new SolidBrush(Theme.Paper)) g.FillRectangle(tint, 0, lines[hot].Top + 1, Width, lines[hot].Height - 1);
+            var one = TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k)) using (var rule = new Pen(Theme.Line, 1))
+                foreach (var l in lines)
+                {
+                    int w = TextWidth(l.Control);
+                    bool help = l.Desc != null || l.Link != null;
+                    int y = l.Top + (l.Height - (tf.Height + (help ? Px(2) + df.Height : 0))) / 2;
+                    g.DrawLine(rule, 0, l.Top, Width, l.Top);
+                    Ui.Text(g, l.Title, tf, Theme.Ink, new Rectangle(0, y, w, tf.Height), one);
+                    if (l.Desc != null) Ui.Text(g, l.Desc, df, Theme.Dim, new Rectangle(0, y + tf.Height + Px(2), w, df.Height), one);
+                    if (l.Link != null)
+                    {
+                        var r = LinkRect(l);
+                        using (var lf = new Font(df, overLink ? FontStyle.Underline : FontStyle.Regular))
+                            Ui.Text(g, l.Link, lf, Theme.Green, r, TextFormatFlags.SingleLine);
+                    }
+                }
+        }
+    }
+
+    /// <summary>A row of short choices side by side; the chosen one is filled green. Arrows move, a click picks.</summary>
+    class SegmentedPick : Control
+    {
+        readonly string[] labels;
+        readonly Action<int> set;
+        readonly float k;
+        readonly int[] widths;
+        int sel, hot = -1;
+
+        public SegmentedPick(string[] labels, int selected, Action<int> set, float k)
+        {
+            this.labels = labels; this.set = set; this.k = k;
+            sel = Math.Max(0, Math.Min(labels.Length - 1, selected));
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable, true);
+            Font = Fonts.Get("ui", 13.5f * k);
+            widths = labels.Select(l => Ui.Measure(l, Font).Width + Px(22)).ToArray();
+            Size = new Size(widths.Sum() + 2, Px(32));
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            AccessibleRole = AccessibleRole.ComboBox;
+            AccessibleDescription = labels[sel];
+        }
+
+        public int Selected { get { return sel; } }
+
+        int Px(double v) { return (int)Math.Round(v * k); }
+
+        Rectangle Cell(int i) { int x = 1 + widths.Take(i).Sum(); return new Rectangle(x, 1, widths[i], Height - 2); }
+
+        void Pick(int i)
+        {
+            i = Math.Max(0, Math.Min(labels.Length - 1, i));
+            if (i == sel) return;
+            sel = i;
+            AccessibleDescription = labels[sel];
+            Invalidate();
+            set(sel);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int i = -1;
+            for (int j = 0; j < labels.Length; j++) if (Cell(j).Contains(e.Location)) i = j;
+            if (i != hot) { hot = i; Invalidate(); }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            Focus();
+            for (int i = 0; i < labels.Length; i++) if (Cell(i).Contains(e.Location)) Pick(i);
+            base.OnMouseClick(e);
+        }
+
+        protected override bool IsInputKey(Keys keyData) { return keyData == Keys.Left || keyData == Keys.Right || base.IsInputKey(keyData); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Left) { Pick(sel - 1); e.Handled = true; }
+            else if (e.KeyCode == Keys.Right) { Pick(sel + 1); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(BackColor);
-            using (var card = Ui.Box(new RectangleF(0, 0, Width, Height), Ui.RadiusMedium * k, true))
+            bool ring = Focused && ShowFocusCues;
+            using (var shape = Draw.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 8 * k))
             {
-                using (var white = new SolidBrush(Color.White)) g.FillPath(white, card);
-                if (hot >= 0)
+                using (var white = new SolidBrush(Color.White)) g.FillPath(white, shape);
+                var saved = g.Save();
+                g.SetClip(shape);
+                for (int i = 0; i < labels.Length; i++)
                 {
-                    var saved = g.Save();
-                    g.SetClip(card);
-                    using (var tint = new SolidBrush(Theme.Paper)) g.FillRectangle(tint, 0, lines[hot].Top, Width, lines[hot].Height);
-                    g.Restore(saved);
+                    var r = Cell(i);
+                    if (i == sel) using (var green = new SolidBrush(Theme.Board)) g.FillRectangle(green, r.X - 1, 0, r.Width + 1, Height);
+                    else if (i == hot) using (var tint = new SolidBrush(Theme.Paper)) g.FillRectangle(tint, r);
+                    if (i > 0 && i != sel && i - 1 != sel) using (var sep = new Pen(Theme.Line)) g.DrawLine(sep, r.X, Px(6), r.X, Height - Px(6));
                 }
-                using (var edge = new Pen(Theme.Line, 1)) g.DrawPath(edge, card);
+                g.Restore(saved);
+                using (var edge = new Pen(ring ? Theme.Yellow : Theme.LineStrong, ring ? 2 * k : 1)) g.DrawPath(edge, shape);
             }
-            using (var tf = Ui.ItemTitle(k)) using (var df = Ui.Caption(k)) using (var rule = new Pen(Theme.Line, 1))
-                for (int i = 0; i < lines.Count; i++)
-                {
-                    var l = lines[i];
-                    int titleH, descH, x = Px(18), w = TextWidth(l.Control);
-                    int y = l.Top + (l.Height - TextHeight(l, tf, df, out titleH, out descH)) / 2;
-                    Ui.Text(g, l.Title, tf, Theme.Ink, new Rectangle(x, y, w, titleH), TextFormatFlags.WordBreak);
-                    if (l.Desc != null) Ui.Text(g, l.Desc, df, Theme.Dim, new Rectangle(x, y + titleH + Px(3), w, descH), TextFormatFlags.WordBreak);
-                    if (i > 0) g.DrawLine(rule, Px(18), l.Top + 0.5f, Width - Px(18), l.Top + 0.5f);
-                }
+            for (int i = 0; i < labels.Length; i++)
+                Ui.Text(g, labels[i], Font, i == sel ? Theme.Chalk : Theme.Ink, Cell(i), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+    }
+
+    /// <summary>A small bordered button for a row («Chọn…», «Đặt lại», «Mở»).</summary>
+    class ChipButton : Control
+    {
+        readonly float k;
+        bool hover;
+
+        public ChipButton(string text, float k)
+        {
+            this.k = k;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable, true);
+            Font = Fonts.Get("ui", 13.5f * k);
+            Text = text;
+            Size = new Size(Ui.Measure(text, Font).Width + (int)Math.Round(24 * k), (int)Math.Round(32 * k));
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            AccessibleRole = AccessibleRole.PushButton;
+            AccessibleName = text;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { Focus(); base.OnMouseDown(e); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            bool ring = Focused && ShowFocusCues;
+            using (var shape = Draw.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 7 * k))
+            using (var fill = new SolidBrush(hover ? Theme.Paper : Color.White))
+            using (var edge = new Pen(ring ? Theme.Yellow : Theme.LineStrong, ring ? 2 * k : 1))
+            {
+                g.FillPath(fill, shape);
+                g.DrawPath(edge, shape);
+            }
+            Ui.Text(g, Text, Font, Theme.Ink, ClientRectangle, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+    }
+
+    /// <summary>One page in the left rail; the open page is filled green with chalk text.</summary>
+    class RailItem : Control
+    {
+        readonly float k;
+        bool selected, hover;
+
+        public RailItem(string text, float k)
+        {
+            this.k = k;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable, true);
+            Text = text;
+            Height = (int)Math.Round(40 * k);
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            AccessibleRole = AccessibleRole.PageTab;
+            AccessibleName = text;
+        }
+
+        public bool Selected { get { return selected; } set { if (value != selected) { selected = value; Invalidate(); } } }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            if (selected || hover)
+                using (var shape = Draw.Round(new RectangleF(0, 0, Width - 1, Height - 1), 9 * k)) using (var fill = new SolidBrush(selected ? Theme.Board : Theme.Hover)) g.FillPath(fill, shape);
+            if (Focused && ShowFocusCues)
+                using (var shape = Draw.Round(new RectangleF(1, 1, Width - 3, Height - 3), 9 * k)) using (var pen = new Pen(Theme.Yellow, 2 * k)) g.DrawPath(pen, shape);
+            using (var f = Fonts.Get(selected ? "uiSemi" : "ui", 15 * k))
+                Ui.Text(g, Text, f, selected ? Theme.Chalk : Theme.Ink, new Rectangle((int)Math.Round(12 * k), 0, Width - (int)Math.Round(16 * k), Height),
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         }
     }
 }
