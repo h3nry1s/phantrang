@@ -387,7 +387,7 @@ namespace PhanTrang
     }
 
     /// <summary>Windows shell surfaces where the chalk steps aside and clicks go through: taskbar, menus, flyouts — and our own forms.</summary>
-    static class ShellZones
+    public static class ShellZones
     {
         static readonly HashSet<string> ShellClasses = new HashSet<string>
         {
@@ -408,12 +408,20 @@ namespace PhanTrang
             return found.ToArray();
         }
 
+        /// <summary>
+        /// Our forms where clicks go through, and every drop-down menu of ours (the class menu of a card, …). A menu's
+        /// window class depends on its style: "WindowsForms10.Window.808…", but "….20808…" or "….20008…" when Windows
+        /// draws menu shadows (the Windows 11 default), so menus are recognised as menus, not by their class name.
+        /// Before, a card's class menu was not such a place: «Lớp của tôi» could not be chosen there, the board took
+        /// the click, wherever no card lay under the menu (YC-026).
+        /// </summary>
         static bool IsOurForm(IntPtr hwnd, string cls)
         {
-            if (!cls.StartsWith("WindowsForms10.") || !cls.Contains("Window.808")) return false;
+            if (!cls.StartsWith("WindowsForms10.")) return false;
             int pid;
             Win32.GetWindowThreadProcessId(hwnd, out pid);
-            return pid == ownProcess;
+            if (pid != ownProcess) return false;
+            return cls.Contains("Window.808") || Control.FromHandle(hwnd) is ToolStripDropDown;
         }
 
         static bool Visit(IntPtr hwnd, IntPtr data)

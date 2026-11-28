@@ -799,6 +799,37 @@ static class T
             c.ResetScores();
             Check(!c.CanUndo && c.Scores.All(x => x == 0), "làm lại từ đầu");
         });
+        Console.WriteLine("\nLớp học: menu đổi lớp trên thẻ bấm được khi bảng đang bật (YC-026)");
+        Func<System.Windows.Forms.Control, bool> inZones = w =>
+        {
+            System.Windows.Forms.Application.DoEvents();
+            RECT r;
+            Win32.GetWindowRect(w.Handle, out r);
+            return r.Width > 0 && ShellZones.Scan().Any(z => z.SameAs(r));
+        };
+        Run("menu «Lớp của tôi · … tên» trên thẻ là chỗ bấm xuyên (bóng đổ hay không, mờ hay không), kể cả khi không thẻ nào che nó", () =>
+        {
+            foreach (double opacity in new[] { 0.0, 1.0 })
+                using (var menu = new System.Windows.Forms.ContextMenuStrip { Opacity = opacity })
+                {
+                    menu.Items.Add("Lớp của tôi  ·  3 tên");
+                    menu.Items.Add("Lớp mới…");
+                    menu.Show(new Point(0, 0));
+                    bool there = inZones(menu);
+                    menu.Close();
+                    Check(there, "vùng của menu có trong danh sách (độ mờ " + opacity + ")");
+                }
+        });
+        Run("cửa sổ thường của app (thẻ, tấm bảng) không tự thành chỗ bấm xuyên: thẻ được tính riêng", () =>
+        {
+            using (var f = new System.Windows.Forms.Form { ShowInTaskbar = false, FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Location = new Point(-20000, -20000), Size = new Size(50, 50), Opacity = 0 })
+            {
+                f.Show();
+                bool there = inZones(f);
+                f.Close();
+                Check(!there, "cửa sổ thường không có trong danh sách");
+            }
+        });
         Console.WriteLine("\nLớp học: danh sách theo từng lớp");
         Action<string, Action> inClassFolder = (name, body) =>
         {
