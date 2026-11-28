@@ -764,7 +764,13 @@ namespace PhanTrang
                 else
                 {
                     if (b.On || hot || hotChevron || open) Fill(g, r, Px(Ui.RadiusSmall), b.On ? Theme.GreenSoft : Theme.Hover);
-                    if (b.On) Fill(g, new RectangleF(face.X + Px(14), r.Bottom - Px(4), face.Width - Px(28), Px(3)), Px(1.5), Theme.Green);
+                    if (b.On)
+                    {
+                        // the bar under a lit tool, in the middle of its face; at least as wide as the icon's middle on the narrow
+                        // icon-only buttons («Kéo trang»), where the usual 14 px margins left a dot
+                        int bar = Math.Max(face.Width - Px(28), Math.Min(face.Width - Px(8), Px(14)));
+                        Fill(g, new RectangleF(face.X + (face.Width - bar) / 2, r.Bottom - Px(4), bar, Px(3)), Px(1.5), Theme.Green);
+                    }
                     if (b.Split && !b.OpensMenu && hotChevron) Fill(g, chevronPill, Px(6), Color.FromArgb(46, Theme.Green));
                 }
 

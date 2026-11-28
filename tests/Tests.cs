@@ -17,6 +17,7 @@ static class T
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception("kiểm tra sai: " + what); }
     static void Eq<V>(V want, V got, string what) { if (!Equals(want, got)) throw new Exception(what + ": cần " + want + ", được " + got); }
+    static bool Dark(Color c) { return c.R + c.G + c.B < 3 * 160; }
     static void Near(double want, double got, double tol, string what) { if (Math.Abs(want - got) > tol) throw new Exception(what + ": cần " + want + ", được " + got); }
     static void Throws<E>(Action a, string what) where E : Exception
     {
@@ -2569,6 +2570,96 @@ static class T
                                 if (!b.Split) Check(column, who + ": nút không ⌄: icon và nhãn cùng cột");
                             }
                         }
+        });
+        Run("nút chỉ icon / chỉ chữ (trang, phóng to, Kéo trang): icon và nét vẽ ở giữa nút, lệch ≤ 1 px, ở 80–150 %", () =>
+        {
+            var states = new[]
+            {
+                new BarState { InkHex = "FFFFFF", Tool = "draw", Zoomable = true, Zoom = 2 },
+                new BarState { InkHex = "FFFFFF", Tool = "pan", Zoomable = true, Zoom = 2, Frozen = true },
+                new BarState { InkHex = "FFFFFF", Tool = "pan", Zoomable = true, Zoom = 1.5f, OnBoard = true, Board = "green", OnFirst = false, OnLast = false },
+                new BarState { InkHex = "FFFFFF", Tool = "draw", Zoomable = true, Zoom = 4, OnBoard = true, Board = "green", HasInk = true },
+            };
+            var zoomRow = BarLayout.ZoomButtons(states[1]);
+            int narrow = zoomRow.First(b => b.Id == "zoom:out").Width;
+            foreach (var id in new[] { "zoom:in", "tool:pan" }) Eq(narrow, zoomRow.First(b => b.Id == id).Width, id + ": cùng bề rộng với «Thu nhỏ» (nhịp đều trong nhóm)");
+            int checkedIcons = 0;
+            using (var scratch = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(scratch))
+                foreach (double k in new[] { 0.8, 1.0, 1.25, 1.5 })
+                    using (var bold = Fonts.Get("uiBold", (float)Math.Round(15 * k)))
+                        foreach (var st in states)
+                        {
+                            int btnH = (int)Math.Round(56 * k), x = 11;
+                            foreach (var b in BarLayout.Bar(st))
+                            {
+                                int w = b.Divider ? 1 : Toolbar.WidthAt(b, k, true, g, bold);
+                                var r = new Rectangle(x, 9, w, btnH);
+                                x += w + 3;
+                                if (b.Divider || !(b.IconOnly || b.TextOnly || b.Icon == "page")) continue;
+                                string who = "«" + b.Label + "» k=" + k;
+                                double midX = r.X + r.Width / 2.0, midY = r.Y + r.Height / 2.0;
+                                if (b.TextOnly || b.Icon == "page")
+                                {
+                                    int labelW = (int)Math.Ceiling(g.MeasureString(b.Label ?? "", bold, PointF.Empty, StringFormat.GenericTypographic).Width);
+                                    var t = Toolbar.Arrange(b, r, k, true, labelW, Toolbar.LineHeight(bold));
+                                    Check(Math.Abs(t.Label.X + t.Label.Width / 2.0 - midX) <= 1, who + ": chữ giữa nút theo chiều ngang");
+                                    Check(Math.Abs(t.Label.Y + t.Label.Height / 2.0 - midY) <= 1, who + ": chữ giữa nút theo chiều dọc");
+                                    continue;
+                                }
+                                var p = Toolbar.Arrange(b, r, k, true, 0, 16);
+                                Check(p.Icon.Width % 2 == 0 && p.Icon.Width == p.Icon.Height, who + ": ô icon vuông, cỡ chẵn");
+                                Check(Math.Abs(p.Icon.X + p.Icon.Width / 2.0 - midX) <= 1 && Math.Abs(p.Icon.Y + p.Icon.Height / 2.0 - midY) <= 1, who + ": ô icon ở giữa nút");
+                                Check(p.Icon.Left - r.Left >= 2 && r.Right - p.Icon.Right >= 2, who + ": ô icon cách hai mép nút");
+                                // what is actually drawn: the ink of the icon, measured on a picture of the button
+                                using (var pic = new Bitmap(r.Right + 4, r.Bottom + 4))
+                                using (var pg = Graphics.FromImage(pic))
+                                {
+                                    pg.Clear(Color.White);
+                                    ToolIcons.Draw(pg, b.Icon, p.Icon, Color.Black, false);
+                                    int x0 = int.MaxValue, y0 = int.MaxValue, x1 = -1, y1 = -1;
+                                    for (int py = r.Top; py < r.Bottom; py++)
+                                        for (int px = r.Left; px < r.Right; px++)
+                                            if (Dark(pic.GetPixel(px, py))) { x0 = Math.Min(x0, px); x1 = Math.Max(x1, px); y0 = Math.Min(y0, py); y1 = Math.Max(y1, py); }
+                                    Check(x1 >= 0, who + ": có nét vẽ");
+                                    double inkX = (x0 + x1 + 1) / 2.0, inkY = (y0 + y1 + 1) / 2.0;
+                                    Check(Math.Abs(inkX - midX) <= 1, who + ": nét icon giữa nút theo chiều ngang (" + inkX + " / " + midX + ")");
+                                    Check(Math.Abs(inkY - midY) <= 1, who + ": nét icon giữa nút theo chiều dọc (" + inkY + " / " + midY + ")");
+                                    // the zoom row at 100 % and 150 % (even boxes in even buttons): exactly in the middle
+                                    if ((b.Icon == "hand" || b.Icon.StartsWith("zoom")) && (k == 1.0 || k == 1.5))
+                                        Check(Math.Abs(inkX - midX) <= 0.5 && Math.Abs(inkY - midY) <= 0.5, who + ": nét icon đúng giữa nút (" + inkX + "," + inkY + " / " + midX + "," + midY + ")");
+                                    if (b.Icon == "hand" || b.Icon.StartsWith("zoom"))
+                                        Check(x1 - x0 + 1 >= 0.7 * p.Icon.Width && y1 - y0 + 1 >= 0.7 * p.Icon.Height, who + ": icon đủ lớn trong ô (" + (x1 - x0 + 1) + "×" + (y1 - y0 + 1) + ")");
+                                }
+                                checkedIcons++;
+                            }
+                        }
+            Check(checkedIcons >= 40, "đã đo đủ nút chỉ icon: " + checkedIcons);
+        });
+        Run("«Kéo trang» vẽ bàn tay mở: bốn ngón thẳng đứng và ngón cái, giữ nét 2 px rõ (cạnh ngón trên điểm ảnh nguyên)", () =>
+        {
+            foreach (int size in new[] { 20, 24, 30, 36 })
+            {
+                float u = size / 24f;
+                var r = new Rectangle(7, 5, size, size);
+                using (var hand = ToolIcons.Hand(r, u))
+                {
+                    var b = hand.GetBounds();
+                    Check(b.Width > 0.75 * size && b.Height > 0.75 * size, "bàn tay đủ lớn ở ô " + size);
+                    Check(r.Contains(Rectangle.Round(b)), "bàn tay nằm trong ô " + size);
+                    // the finger sides: vertical segments on whole pixels, at least five (four fingers share their sides)
+                    var pts = hand.PathPoints;
+                    var types = hand.PathTypes;
+                    var xs = new HashSet<float>();
+                    for (int i = 1; i < pts.Length; i++)
+                        if ((types[i] & 0x7) == 1 && Math.Abs(pts[i].X - pts[i - 1].X) < 0.01 && Math.Abs(pts[i].Y - pts[i - 1].Y) > 2 * u)
+                        {
+                            Check(Math.Abs(pts[i].X - Math.Round(pts[i].X)) < 0.01, "cạnh ngón trên điểm ảnh nguyên ở ô " + size);
+                            xs.Add(pts[i].X);
+                        }
+                    Check(xs.Count >= 5, "đủ cạnh ngón (4 ngón) ở ô " + size + ": " + xs.Count);
+                }
+            }
         });
         Run("--bar-shot: thanh vẽ thẳng ra ảnh ở 100 %, 125 %, 150 %, có hàng «Thêm» mở", () =>
         {

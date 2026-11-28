@@ -229,27 +229,33 @@ namespace PhanTrang
                         break;
                     case "zoomin":
                     case "zoomout":
-                        // a magnifying glass with + or − in the lens
-                        g.DrawEllipse(pen, r.Left + 3 * u, r.Top + 3 * u, 13 * u, 13 * u);
-                        g.DrawLine(pen, P(14.5f, 14.5f), P(20.5f, 20.5f));
-                        g.DrawLine(pen, P(6.5f, 9.5f), P(12.5f, 9.5f));
-                        if (kind == "zoomin") g.DrawLine(pen, P(9.5f, 6.5f), P(9.5f, 12.5f));
-                        break;
                     case "zoomexit":
-                        // «Thoát phóng»: the magnifying glass with × in the lens
-                        g.DrawEllipse(pen, r.Left + 3 * u, r.Top + 3 * u, 13 * u, 13 * u);
-                        g.DrawLine(pen, P(14.5f, 14.5f), P(20.5f, 20.5f));
-                        g.DrawLine(pen, P(7, 7), P(12, 12));
-                        g.DrawLine(pen, P(12, 7), P(7, 12));
+                        // a magnifying glass with + or − (× for «Thoát phóng») in the lens. The lens centre is a whole
+                        // pixel and the marks are measured from it, so + and − sit in the very middle of the lens at
+                        // every size (rounding each end on its own put them half a pixel off, one way or the other);
+                        // lens and handle together are centred in the box.
+                        {
+                            int lr = (int)Math.Round(7 * u), he = (int)Math.Round(11 * u), arm = (int)Math.Round(3 * u);
+                            int lc = (int)Math.Round((r.Width - he + lr) / 2.0);   // lens rim to handle end in the middle of the box
+                            var lens = new Point(r.Left + lc, r.Top + lc);
+                            g.DrawEllipse(pen, lens.X - lr, lens.Y - lr, 2 * lr, 2 * lr);
+                            int hs = (int)Math.Round(lr * 0.72f);   // the handle: from the rim out to the corner
+                            g.DrawLine(pen, lens.X + hs, lens.Y + hs, lens.X + he, lens.Y + he);
+                            if (kind == "zoomexit")
+                            {
+                                int x = (int)Math.Round(2.5f * u);
+                                g.DrawLine(pen, lens.X - x, lens.Y - x, lens.X + x, lens.Y + x);
+                                g.DrawLine(pen, lens.X + x, lens.Y - x, lens.X - x, lens.Y + x);
+                                break;
+                            }
+                            g.DrawLine(pen, lens.X - arm, lens.Y, lens.X + arm, lens.Y);
+                            if (kind == "zoomin") g.DrawLine(pen, lens.X, lens.Y - arm, lens.X, lens.Y + arm);
+                        }
                         break;
 
                     case "hand":
-                        // «Kéo trang»: an open hand, four fingers and a thumb
-                        foreach (var f in new[] { new[] { 7f, 9f }, new[] { 10.5f, 5f }, new[] { 14f, 5.5f }, new[] { 17.5f, 8.5f } })
-                            g.DrawLine(pen, P(f[0], f[1]), P(f[0], 13));
-                        g.DrawLines(pen, new[] { P(7, 13), P(7, 15), P(4.5f, 12.5f) });
-                        g.DrawBezier(pen, P(7, 15), P(8, 19.5f), P(10, 21), P(13, 21));
-                        g.DrawBezier(pen, P(13, 21), P(16.5f, 21), P(17.5f, 18), P(17.5f, 13));
+                        // «Kéo trang»: an open hand (palm to the viewer), four rounded fingers, the thumb out to the left
+                        using (var hand = Hand(r, u)) g.DrawPath(pen, hand);
                         break;
                     case "collapse": g.DrawLines(pen, new[] { P(6, 9), P(12, 15), P(18, 9) }); break;
                     case "expand": g.DrawLines(pen, new[] { P(6, 15), P(12, 9), P(18, 15) }); break;
@@ -263,6 +269,61 @@ namespace PhanTrang
                 }
             }
             g.Restore(st);
+        }
+
+        /// <summary>
+        /// The open hand of «Kéo trang» on the 24-unit grid, like the usual grab cursor: four fingers as tubes with round
+        /// tips (index, middle, ring, little) whose sides stop at the knuckles, the thumb a tube out to the upper left,
+        /// the palm closing below; the middle finger longest, the little finger shortest. The finger sides sit on whole
+        /// pixels so the 2 px strokes stay crisp, and the outline is centred in 'r'.
+        /// </summary>
+        public static GraphicsPath Hand(Rectangle r, float u)
+        {
+            Func<float, float> X = x => (float)Math.Round(r.Left + x * u), Y = y => r.Top + y * u;
+            Func<float, float, PointF> Q = (x, y) => new PointF(r.Left + x * u, r.Top + y * u);
+            float[] edge = { 5.5f, 9.5f, 13.5f, 17.5f, 21f };    // finger sides: index | middle | ring | little
+            float[] tip = { 6.4f, 3.6f, 4.6f, 8.4f };              // middle of each round fingertip
+            float knuckle = 14f;
+            var path = new GraphicsPath();
+            // the outline: the little finger's outer side, the palm, the thumb, up the index finger
+            float lx = X(edge[4]);
+            path.StartFigure();
+            path.AddLine(lx, Y(tip[3]), lx, Y(16f));
+            var bottom = Q(13.5f, 22);
+            path.AddBezier(new PointF(lx, Y(16f)), new PointF(lx, Y(19.6f)), Q(17.9f, 22), bottom);
+            // the thumb: a tube out to the upper left, its round tip at T, leaving the palm at B
+            PointF T = Q(3.2f, 12.4f), B = Q(8.6f, 18.2f);
+            float len = (float)Math.Sqrt((T.X - B.X) * (T.X - B.X) + (T.Y - B.Y) * (T.Y - B.Y));
+            float dx = (T.X - B.X) / len, dy = (T.Y - B.Y) / len, h = 1.8f * u;
+            float ox = dy, oy = -dx;                                  // the outer side (lower left); the inner side is −o
+            if (ox > 0) { ox = -ox; oy = -oy; }
+            var outerB = new PointF(B.X + ox * h, B.Y + oy * h);
+            path.AddBezier(bottom, Q(10.6f, 22), new PointF(outerB.X + 1.2f * u, outerB.Y + 1.6f * u), outerB);
+            path.AddLine(outerB, new PointF(T.X + ox * h, T.Y + oy * h));
+            float start = (float)(Math.Atan2(oy, ox) * 180 / Math.PI);
+            path.AddArc(T.X - h, T.Y - h, 2 * h, 2 * h, start, 180);
+            float ix = X(edge[0]);
+            var inner = new PointF(T.X - ox * h, T.Y - oy * h);
+            float t = (ix - inner.X) / -dx;                           // along the inner side back to the index finger
+            float joinY = inner.Y - dy * t;
+            path.AddLine(inner, new PointF(ix, joinY));
+            for (int f = 0; f < 4; f++)
+            {
+                float a = X(edge[f]), b = X(edge[f + 1]), w = b - a, top = Y(tip[f]);
+                if (f > 0) { path.StartFigure(); path.AddLine(a, Y(Math.Min(knuckle, tip[f - 1] + 0.5f)), a, top); }
+                else path.AddLine(ix, joinY, a, top);
+                path.AddArc(a, top - w / 2, w, w, 180, 180);
+                if (f < 3) path.AddLine(b, top, b, Y(knuckle));
+            }
+            // centred on its own outline, moved by whole pixels so the finger sides stay crisp
+            RectangleF bounds;
+            using (var flat = (GraphicsPath)path.Clone()) { flat.Flatten(null, 0.05f); bounds = flat.GetBounds(); }   // the curves themselves, not their control points
+            using (var m = new Matrix())
+            {
+                m.Translate((float)Math.Round(r.Left + r.Width / 2f - (bounds.X + bounds.Width / 2f)), (float)Math.Round(r.Top + r.Height / 2f - (bounds.Y + bounds.Height / 2f)));
+                path.Transform(m);
+            }
+            return path;
         }
     }
 }

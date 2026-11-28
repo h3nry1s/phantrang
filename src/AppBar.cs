@@ -279,7 +279,7 @@ namespace PhanTrang
                     IconOnly = true, Group = ZoomGroup, Off = s.Zoom >= View.MaxZoom - 1e-4f, Width = 32,
                 },
             };
-            if (zoomed) row.Add(new ToolButton { Id = "tool:pan", Icon = "hand", Label = "Kéo trang", Tip = "Kéo trang", IconOnly = true, Group = ZoomGroup, On = s.Tool == "pan", Width = 36 });
+            if (zoomed) row.Add(new ToolButton { Id = "tool:pan", Icon = "hand", Label = "Kéo trang", Tip = "Kéo trang", IconOnly = true, Group = ZoomGroup, On = s.Tool == "pan", Width = 32 });
             if (s.Frozen) row.Add(new ToolButton { Id = "zoom:exit", Icon = "zoomexit", Label = "Thoát phóng", Tip = "Về màn hình thật, bỏ nét đã vẽ · Esc", Group = ZoomGroup, Width = 84 });
             return row;
         }
