@@ -547,6 +547,7 @@ namespace PhanTrang
             Forget();
             File.Delete(PathOf(id));
             pickers.Remove(Settings.Dir + "|" + id);
+            boards.Remove(Settings.Dir + "|" + id);
             if (wasCurrent) { var next = Current; Settings.CurrentClass = next == null ? "" : next.Id; }
             Announce();
         }
@@ -593,13 +594,22 @@ namespace PhanTrang
             d.Teams = contest.Teams.ToList();
             d.Scores = contest.Scores.ToList();
             Write(id, d);
+            boards[Settings.Dir + "|" + id] = contest;
         }
 
-        /// <summary>The board kept for the class being taught; null if there is none.</summary>
+        // each class's board while the app runs, so going to 6C and back keeps «Hoàn tác» of the points just given (YC-028)
+        static readonly Dictionary<string, Contest> boards = new Dictionary<string, Contest>();
+
+        /// <summary>The board kept for the class being taught; null if there is none. The same board as before a class switch, with its history, while the file still says the same.</summary>
         public static Contest LoadContest()
         {
-            var d = Data();
-            return d == null || d.Teams.Count < 2 ? null : new Contest(d.Teams, d.Scores);
+            string id = CurrentId;
+            var d = Read(id);
+            if (d == null || d.Teams.Count < 2) return null;
+            Contest kept;
+            var fresh = new Contest(d.Teams, d.Scores);
+            if (boards.TryGetValue(Settings.Dir + "|" + id, out kept) && kept.Teams.SequenceEqual(fresh.Teams) && kept.Scores.SequenceEqual(fresh.Scores)) return kept;
+            return fresh;
         }
 
         static readonly Dictionary<string, NamePicker> pickers = new Dictionary<string, NamePicker>();

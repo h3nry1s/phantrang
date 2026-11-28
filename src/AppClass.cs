@@ -209,7 +209,7 @@ namespace PhanTrang
         /// <summary>«Đang dạy · Lớp 6A ⌄» in the «Lớp học» row: the class menu (classes, «Lớp mới…», «Sửa danh sách…») just above it.</summary>
         void ShowClassPicker()
         {
-            var box = toolbar.ScreenBoxOf(BarLayout.ClassPick);   // read before the row closes
+            var box = toolbar.ScreenBoxOf(BarLayout.ClassPick);   // the «Lớp học» row stays open under the menu (YC-028)
             if (box.IsEmpty) { var p = Cursor.Position; box = new Rectangle(p.X, p.Y, 1, 1); }
             if (classMenuOwner == null || classMenuOwner.IsDisposed)
                 classMenuOwner = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Size = new Size(1, 1), StartPosition = FormStartPosition.Manual, Opacity = 0 };

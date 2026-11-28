@@ -800,6 +800,44 @@ static class T
             c.ResetScores();
             Check(!c.CanUndo && c.Scores.All(x => x == 0), "làm lại từ đầu");
         });
+        Console.WriteLine("\nLớp học: đổi lớp không làm mất hàng «Lớp học» (YC-028)");
+        Run("bấm «Đang dạy · Lớp của tôi ⌄» rồi chọn 6C: hàng Gọi tên, Chia nhóm, Thi đua vẫn mở; nút khác trong hàng vẫn đóng hàng như cũ", () =>
+        {
+            Eq("class", BarLayout.RowToKeep("more:" + BarLayout.ClassPick), "nút chọn lớp giữ hàng «Lớp học»");
+            Eq(null, BarLayout.RowToKeep("class:picker"), "Gọi tên: hàng đóng như cũ");
+            Eq(null, BarLayout.RowToKeep("tool:draw"), "nút khác");
+            Eq(null, BarLayout.RowToKeep(null), "không có gì");
+
+            var classSt = new BarState { InkHex = "FFFFFF", Tool = "draw", ClassName = "Lớp của tôi" };
+            var classBar = new Toolbar { MainButtons = () => BarLayout.Bar(classSt), ChoiceButtons = id => id == "class" ? BarLayout.ClassRow(classSt.ClassName, null) : BarLayout.More(classSt) };
+            var pressed = new List<string>();
+            classBar.Pressed = id =>
+            {
+                pressed.Add(id);
+                string keep = BarLayout.RowToKeep(id);   // what TeacherApp.OnToolbar does
+                if (keep != null && classBar.OpenChoices != keep) classBar.ToggleChoices(keep);
+                if (id == "more:" + BarLayout.ClassPick) classSt.ClassName = "6C";   // the teacher picks 6C in the class menu
+            };
+            classBar.ToggleChoices("class");
+            Eq("class", classBar.OpenChoices, "hàng «Lớp học» mở");
+            var hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            Func<string, Point> spot = id =>
+            {
+                var box = classBar.ScreenBoxOf(id);
+                int left = (int)typeof(Toolbar).GetProperty("Left", hidden).GetValue(classBar, null), top = (int)typeof(Toolbar).GetProperty("Top", hidden).GetValue(classBar, null);
+                return new Point(box.X - left + 4, box.Y - top + box.Height / 2);
+            };
+            var pressAt = typeof(Toolbar).GetMethod("Click", hidden);
+            var q = spot(BarLayout.ClassPick);
+            pressAt.Invoke(classBar, new object[] { q.X, q.Y });
+            Eq("more:" + BarLayout.ClassPick, pressed.LastOrDefault(), "bấm trúng nút chọn lớp");
+            Eq("class", classBar.OpenChoices, "hàng «Lớp học» vẫn mở sau khi chọn lớp");
+            Check(!classBar.ScreenBoxOf("class:picker").IsEmpty, "nút Gọi tên vẫn bấm được ngay");
+            q = spot("class:picker");
+            pressAt.Invoke(classBar, new object[] { q.X, q.Y });
+            Eq("class:picker", pressed.LastOrDefault(), "bấm Gọi tên");
+            Eq(null, classBar.OpenChoices, "mở Gọi tên thì hàng đóng như cũ");
+        });
         Console.WriteLine("\nLớp học: menu đổi lớp trên thẻ bấm được khi bảng đang bật (YC-026)");
         Func<System.Windows.Forms.Control, bool> inZones = w =>
         {
@@ -966,6 +1004,29 @@ static class T
             Eq("0,0", string.Join(",", ClassBook.LoadContest().Scores), "Làm mới về 0");
             ClassBook.SaveNames(new[] { "Hoa" });
             Eq(2, ClassBook.LoadContest().Teams.Count, "sửa danh sách không mất bảng điểm");
+        }));
+        Run("thi đua: đổi sang 6C rồi về lớp cũ vẫn «Hoàn tác» được điểm vừa cộng (YC-028)", () => inClassFolder("thi-dua-hoan-tac", () =>
+        {
+            var a = ClassBook.Create("Lớp của tôi");
+            var c = new Contest(new[] { "Tổ 1", "Tổ 2" });
+            c.Add(0, 1); c.Add(1, 2);
+            ClassBook.SaveContest(c);
+            var six = ClassBook.Create("6C");
+            Eq(null, ClassBook.LoadContest(), "6C bảng riêng");
+            ClassBook.Switch(a.Id);
+            var back = ClassBook.LoadContest();
+            Eq("1,2", string.Join(",", back.Scores), "điểm lớp cũ còn nguyên");
+            Check(back.CanUndo, "còn hoàn tác được");
+            Eq(1, back.Undo(), "hoàn tác điểm cộng sau cùng (Tổ 2)");
+            Eq("1,0", string.Join(",", back.Scores), "sau hoàn tác");
+            ClassBook.SaveContest(back);
+            ClassBook.Switch(six.Id); ClassBook.Switch(a.Id);
+            Eq("1,0", string.Join(",", ClassBook.LoadContest().Scores), "bảng đã hoàn tác được nhớ");
+            // the file changed outside (another copy, a restore): the file wins, without the old history
+            var other = new Contest(new[] { "Tổ 1", "Tổ 2" }, new[] { 5, 5 });
+            ClassBook.SaveContest(other);
+            ClassBook.Switch(six.Id); ClassBook.Switch(a.Id);
+            Eq("5,5", string.Join(",", ClassBook.LoadContest().Scores), "theo tệp khi tệp khác");
         }));
         Run("đổi tên, xoá lớp: xoá lớp đang dạy thì sang lớp còn lại", () => inClassFolder("xoa", () =>
         {

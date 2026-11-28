@@ -91,6 +91,16 @@ namespace PhanTrang
         /// <summary>The first button of the «Lớp học» row: «Đang dạy · Lớp 6A ⌄», it opens the class menu.</summary>
         public const string ClassPick = "class:pick";
 
+        /// <summary>
+        /// The row that must stay open after a press of the bar (the toolbar closes its row on any choice), or null.
+        /// «Đang dạy · Lớp 6A ⌄» only opens the class menu: the «Lớp học» row stays, so after picking 6C the teacher
+        /// still has Gọi tên, Chia nhóm, Thi đua under the hand (YC-028).
+        /// </summary>
+        public static string RowToKeep(string pressed)
+        {
+            return pressed == "more:" + ClassPick ? "class" : null;
+        }
+
         /// <summary>The «Lớp học» button's label: «Lớp 6A» (a name already starting with «Lớp» stays), «Lớp học» when there is no class.</summary>
         public static string ClassLabel(string name)
         {
@@ -487,7 +497,9 @@ namespace PhanTrang
             if (countKey != null) Usage.Count(countKey);
             string pressKey = BarLayout.PressKey(id, toolbar.OpenChoices);
             if (pressKey != null) Usage.Count(pressKey);
-            if (id == "more:" + BarLayout.ClassPick) { ShowClassPicker(); return; }   // «Đang dạy · Lớp 6A ⌄»: the class menu
+            string keepRow = BarLayout.RowToKeep(id);   // the toolbar closes its row on any choice; some presses keep it (YC-028)
+            if (keepRow != null && toolbar.OpenChoices != keepRow) toolbar.ToggleChoices(keepRow);
+            if (id == "more:" + BarLayout.ClassPick) { ShowClassPicker(); return; }   // «Đang dạy · Lớp 6A ⌄»: the class menu, the «Lớp học» row stays
             if (id == "more:class" && toolbar.OpenChoices != "class") Usage.Count("bar.class");   // the «Lớp học» row opens
             int colon = id.IndexOf(':');
             string kind = colon < 0 ? id : id.Substring(0, colon), arg = colon < 0 ? "" : id.Substring(colon + 1);
