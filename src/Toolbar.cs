@@ -361,9 +361,22 @@ namespace PhanTrang
         Font InlineFont() { return Fonts.Get("uiSemi", (float)Math.Round(14 * k)); }
         Font NoticeFont(bool bold) { return Fonts.Get(bold ? "uiSemi" : "ui", (float)Math.Round(13 * k)); }
 
-        /// <summary>The ⌄ part; on the board chip it is wider, so it reads as its own button.</summary>
+        /// <summary>The ⌄ part's width at the bar's scale.</summary>
         int ChevronW(ToolButton b) { return ChevronAt(b, k); }
-        public static int ChevronAt(ToolButton b, double k) { return Scale(b.Group == "board" ? 34 : 18, k); }
+        /// <summary>
+        /// The ⌄ part's width: wide enough that the mark keeps <see cref="ChevronGap"/> clear on both sides (from the
+        /// divider and from the icon); on the board chip it is wider still, so it reads as its own button.
+        /// </summary>
+        public static int ChevronAt(ToolButton b, double k) { return Math.Max(Scale(b.Group == "board" ? 34 : 18, k), 2 * (ChevronReach(k) + ChevronGap(k))); }
+
+        /// <summary>Clear room around the ⌄ mark: 4 px at 100 % and never less.</summary>
+        public static int ChevronGap(double k) { return Math.Max(4, Scale(4, k)); }
+
+        /// <summary>The ⌄ mark's stroke: 2 px at 100 %, in half pixels above that.</summary>
+        public static float ChevronStroke(double k) { return Math.Max(2f, (float)Math.Round(2 * k * 2) / 2f); }
+
+        /// <summary>How far the drawn mark reaches sideways from its middle, round caps included.</summary>
+        public static int ChevronReach(double k) { return ChevronHalf(k) + (int)Math.Ceiling(ChevronStroke(k) / 2); }
 
         static int Scale(double v, double k) { return (int)Math.Round(v * k); }
 
@@ -379,7 +392,9 @@ namespace PhanTrang
                 float text = measure.MeasureString(b.Label ?? "", inline, PointF.Empty, StringFormat.GenericTypographic).Width;
                 return (int)Math.Ceiling(Scale(12, k) + Scale(22, k) + Scale(8, k) + text + Scale(14, k)) + extra;
             }
-            int w = b.Width > 0 ? Scale(b.Width, k) : b.IconOnly ? Scale(44, k) : Scale(labels ? 64 : 46, k) + extra;
+            // a split button keeps its usual width (the ⌄ part takes its wider room from the face) unless the icon would crowd the ⌄
+            int w = b.Width > 0 ? Scale(b.Width, k) : b.IconOnly ? Scale(44, k) : Scale(labels ? 64 : 46, k) + (b.Split ? Scale(18, k) : 0);
+            if (b.Split) w = Math.Max(w, extra + IconBox(b, k) + 2 * ChevronGap(k));   // the icon keeps clear of the ⌄
             if (labels && !b.Inline && !b.IconOnly && !b.TextOnly && b.Icon != "page" && !string.IsNullOrEmpty(b.Label))
                 using (var small = Fonts.Get("uiSemi", LabelPx(k)))
                     w = Math.Max(w, (int)Math.Ceiling(measure.MeasureString(b.Label, small, PointF.Empty, Typo).Width) + 2 * Math.Max(2, Scale(3, k)));
@@ -661,8 +676,8 @@ namespace PhanTrang
                 {
                     // a label too wide to sit under an icon left of the ⌄ (Lớp học, Dạ quang): the column moves to the middle
                     // of the whole button when the icon still clears the ⌄ mark, so the label keeps equal room on both sides
-                    int whole = r.X + r.Width / 2, mark = p.Chevron.X + p.Chevron.Width / 2 - ChevronHalf(k);
-                    if (whole + box / 2 + Scale(3, k) <= mark) column = whole;
+                    int whole = r.X + r.Width / 2, mark = p.Chevron.X + p.Chevron.Width / 2 - ChevronReach(k);
+                    if (whole + box / 2 + ChevronGap(k) <= mark) column = whole;
                 }
                 int left = column - box / 2;
                 if (!label) p.Icon = new Rectangle(left, r.Y + (r.Height - box) / 2, box, box);
@@ -779,7 +794,7 @@ namespace PhanTrang
         {
             float s = ChevronHalf(k), h = s / 2f, d = up ? -1 : 1;
             float x = mid.X, y = mid.Y;
-            using (var pen = Geo.RoundPen(c, Math.Max(2f, (float)Math.Round(2 * k * 2) / 2f)))
+            using (var pen = Geo.RoundPen(c, ChevronStroke(k)))
                 g.DrawLines(pen, new[] { new PointF(x - s, y - d * h), new PointF(x, y + d * h), new PointF(x + s, y - d * h) });
         }
 

@@ -2507,6 +2507,18 @@ static class T
                                     Check(p.ChevronMid.X - half >= p.Chevron.Left && p.ChevronMid.X + half <= p.Chevron.Right, who + ": ⌄ trong phần ⌄");
                                     Check(p.Icon.Right <= p.ChevronMid.X - half, who + ": icon không chạm ⌄");
                                     Check(2 * half >= Math.Round(10 * k), who + ": ⌄ đủ rộng");
+                                    int gap = Math.Max(4, (int)Math.Round(4 * k)), reach = Toolbar.ChevronReach(k);
+                                    Eq(gap, Toolbar.ChevronGap(k), who + ": khoảng trống quanh ⌄");
+                                    int markL = p.ChevronMid.X - reach, markR = p.ChevronMid.X + reach;
+                                    Check(markL - p.Chevron.Left >= gap, who + ": ⌄ cách vạch ngăn ≥ " + gap + " px");
+                                    Check(p.Chevron.Right - markR >= gap, who + ": ⌄ cách mép nút ≥ " + gap + " px");
+                                    Check(markL - p.Icon.Right >= gap, who + ": ⌄ cách icon ≥ " + gap + " px (" + (markL - p.Icon.Right) + ")");
+                                    if (!p.Label.IsEmpty)
+                                    {
+                                        bool under = p.Label.Right > markL - gap && p.Label.Left < markR + gap;
+                                        if (under) Check(p.Label.Top - (p.ChevronMid.Y + reach / 2) >= gap, who + ": nhãn dưới ⌄ cách ≥ " + gap + " px");
+                                        else Check(p.Label.Right + gap <= markL, who + ": nhãn cách ⌄ ≥ " + gap + " px");
+                                    }
                                 }
                                 if (b.Inline)
                                 {
