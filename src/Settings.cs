@@ -275,6 +275,14 @@ namespace PhanTrang
         /// <summary>The monitor the toolbar was dropped on ("left,top,right,bottom", see BarPlace.Key); the shift above is for that monitor. Empty: the mouse's monitor.</summary>
         public static string ToolbarScreen { get { return Text("toolbarScreen", ""); } set { Put("toolbarScreen", value ?? "", false); } }
 
+        /// <summary>
+        /// The «Lớp học» panel (YC-031): open, or folded into its slim tab (the default, so nothing covers the slide until
+        /// the teacher asks), and the side of the screen it docks at (left | right). Written without announcing: the app
+        /// redraws the panel itself. No row in Cài đặt yet.
+        /// </summary>
+        public static bool ClassPanelOpen { get { return Flag("classPanel", false); } set { Put("classPanel", value ? "1" : "0", false); } }
+        public static string ClassPanelSide { get { return OneOf("classPanelSide", "left", new[] { "left", "right" }); } set { Put("classPanelSide", value == "right" ? "right" : "left", false); } }
+
         /// <summary>The typing panel's place (fraction of the work area for its top left corner; negative = automatic) and size.</summary>
         public static double TypePanelX { get { return Number("typeX", -1, -1, 1); } set { Put("typeX", value.ToString("0.####", CultureInfo.InvariantCulture), false); } }
         public static double TypePanelY { get { return Number("typeY", -1, -1, 1); } set { Put("typeY", value.ToString("0.####", CultureInfo.InvariantCulture), false); } }
