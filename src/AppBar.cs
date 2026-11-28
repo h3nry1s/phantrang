@@ -276,10 +276,9 @@ namespace PhanTrang
         {
             bool zoomed = s.Zoom > View.MinZoom + 1e-4f;
             bool screen = !s.OnBoard && !s.Frozen;   // the live screen: + takes its picture
-            // narrow buttons; the divider keeps the tinted group off the green board chip
+            // narrow buttons; no divider: the gap kept between filled backgrounds (Toolbar.Places) sets the tinted group off the green board chip
             var row = new List<ToolButton>
             {
-                ToolButton.Line(),
                 new ToolButton { Id = "zoom:out", Icon = "zoomout", Label = "Thu nhỏ", Tip = "Thu nhỏ · Ctrl+lăn chuột", IconOnly = true, Group = ZoomGroup, Off = !zoomed, Width = 32 },
                 new ToolButton { Id = "zoom:reset", Icon = "percent", Label = ZoomControl.Percent(s.Zoom), Tip = !zoomed ? null : s.Frozen ? "100% · bấm để thoát phóng" : "100% · bấm để về cỡ thường", TextOnly = true, Group = ZoomGroup, Width = 52 },
                 new ToolButton

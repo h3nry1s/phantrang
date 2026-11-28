@@ -2697,6 +2697,59 @@ static class T
                         }
             Check(checkedIcons >= 40, "đã đo đủ nút chỉ icon: " + checkedIcons);
         });
+        Run("khối tô nền đứng riêng: giữa hai nền (nhóm, Bảng, Lớp học, nút đang chọn/di chuột) luôn có khe ≥ 6 px ở 100 %, ở 80–150 % (YC-027)", () =>
+        {
+            Func<BarState> plain = () => new BarState { InkHex = "FFFFFF", Tool = "draw" };
+            var states = new List<BarState>
+            {
+                plain(),
+                new BarState { InkHex = "FFFFFF", Tool = "draw", Zoomable = true, Zoom = 2 },
+                new BarState { InkHex = "FFFFFF", Tool = "pan", Zoomable = true, Zoom = 2, Frozen = true },
+                new BarState { InkHex = "FFFFFF", Tool = "draw", Zoomable = true, Zoom = 2, OnBoard = true, Board = "green", OnFirst = false, HasInk = true },
+                new BarState { InkHex = "FFFFFF", Tool = "draw", Full = true, ClassName = "6A", TimerLeft = 125, OnBoard = true, Board = "green" },
+            };
+            var rows = new List<List<ToolButton>>();
+            foreach (var st in states) { rows.Add(BarLayout.Bar(st)); rows.Add(BarLayout.More(st)); rows.Add(BarLayout.PenChoices(st)); }
+            rows.Add(BarLayout.ClassRow("6A", x => x == "timer"));
+            int pairs = 0;
+            using (var scratch = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(scratch))
+                foreach (double k in new[] { 0.8, 1.0, 1.25, 1.5 })
+                    using (var inline = Fonts.Get("uiSemi", (float)Math.Round(14 * k)))
+                    {
+                        int gap = Toolbar.PillGap(k);
+                        Check(gap >= Math.Round(6 * k) - 0.01 || gap >= 4, "khe đủ rộng k=" + k);
+                        foreach (var row in rows)
+                        {
+                            var widths = row.Select(b => Toolbar.WidthAt(b, k, true, g, inline)).ToList();
+                            var at = Toolbar.Places(row, widths, k);
+                            // the filled backgrounds of the row, left to right: a group's pill, or one lone button's tint
+                            var fills = new List<Tuple<int, int, string>>();
+                            for (int i = 0; i < row.Count; i++)
+                            {
+                                var b = row[i];
+                                if (i > 0) Check(at[i] >= at[i - 1] + widths[i - 1], "nút không chồng nhau k=" + k);
+                                if (b.Divider) continue;
+                                if (b.Group != null && i > 0 && row[i - 1].Group == b.Group)
+                                {
+                                    var last = fills[fills.Count - 1];
+                                    fills[fills.Count - 1] = Tuple.Create(last.Item1, at[i] + widths[i] + Toolbar.GroupPad(k), b.Group);
+                                    continue;
+                                }
+                                fills.Add(b.Group != null
+                                    ? Tuple.Create(at[i] - Toolbar.GroupPad(k), at[i] + widths[i] + Toolbar.GroupPad(k), b.Group)
+                                    : Tuple.Create(at[i] + Toolbar.FillInset(k), at[i] + widths[i] - Toolbar.FillInset(k), (string)null));
+                            }
+                            for (int i = 1; i < fills.Count; i++, pairs++)
+                                Check(fills[i].Item1 - fills[i - 1].Item2 >= gap, "khe giữa hai nền k=" + k + " (" + (fills[i - 1].Item3 ?? "nút") + " | " + (fills[i].Item3 ?? "nút") + "): "
+                                    + (fills[i].Item1 - fills[i - 1].Item2) + " px, cần ≥ " + gap);
+                        }
+                    }
+            Check(pairs > 200, "đã đo đủ cặp nền: " + pairs);
+            // the room for the gaps comes from the tints, not from a wider bar: Gọn still fits 1440 px with the zoom group
+            var wide = new BarState { InkHex = "FFFFFF", Tool = "vanish", Pen = "vanish", Zoomable = true, Zoom = 2.5f, Frozen = true };
+            Check(Toolbar.NaturalWidth(BarLayout.Bar(wide), true) <= 1440 - 24, "Gọn + nhóm phóng vừa 1440 px: " + Toolbar.NaturalWidth(BarLayout.Bar(wide), true));
+        });
         Run("«Kéo trang» vẽ bàn tay mở: bốn ngón thẳng đứng và ngón cái, giữ nét 2 px rõ (cạnh ngón trên điểm ảnh nguyên)", () =>
         {
             foreach (int size in new[] { 20, 24, 30, 36 })

@@ -120,7 +120,7 @@ namespace PhanTrang
         double opacity, wantOpacity;
 
         // sizes in pixels at the current scale
-        int btnH, spacing, inset, trayH, rowGap, noticeH, gripW;   // widths: WidthAt
+        int btnH, inset, trayH, rowGap, noticeH, gripW;   // widths: WidthAt; places: Places
 
         // dragging the bar by its grip (or any empty part of the tray)
         bool dragging, dragMoved;
@@ -348,7 +348,6 @@ namespace PhanTrang
         void Measure()
         {
             btnH = Px(Labels ? 56 : 46);
-            spacing = Px(2);
             inset = Px(8);
             rowGap = Px(10);
             noticeH = Px(34);
@@ -403,11 +402,52 @@ namespace PhanTrang
 
         List<int> Widths(Row row, Graphics measure, Font inline) { return row.Buttons.Select(b => WidthOf(b, measure, inline)).ToList(); }
 
-        int RowWidth(List<int> widths, bool grip = false) { return RowWidthAt(widths, k, grip); }
+        int RowWidth(Row row, List<int> widths, bool grip = false) { return RowWidthAt(row.Buttons, widths, k, grip); }
 
-        static int RowWidthAt(List<int> widths, double k, bool grip)
+        static int RowWidthAt(IList<ToolButton> buttons, List<int> widths, double k, bool grip)
         {
-            return widths.Count == 0 ? 0 : 2 * Scale(8, k) + widths.Sum() + Scale(2, k) * (widths.Count - 1) + (grip ? Scale(16, k) : 0);
+            if (widths.Count == 0) return 0;
+            var x = Places(buttons, widths, k);
+            return 2 * Scale(8, k) + x[x.Count - 1] + widths[widths.Count - 1] + (grip ? Scale(16, k) : 0);
+        }
+
+        /// <summary>The empty room kept between two filled backgrounds (group pills, Báº£ng, Lá»›p há»c, a lit or hovered button): 6 px at 100 %.</summary>
+        public static int PillGap(double k) { return Math.Max(4, Scale(6, k)); }
+
+        /// <summary>How far a group's pill reaches out past its first and last button.</summary>
+        public static int GroupPad(double k) { return Scale(4, k); }
+
+        /// <summary>How far the tint of a lone button (lit, hovered, the yellow Â«Lá»›p há»cÂ») stays inside its box on the left and right.</summary>
+        public static int FillInset(double k) { return Math.Max(1, Scale(2, k)); }
+
+        /// <summary>
+        /// Where each button of a row starts, from the first one, in whole pixels: 2 px apart at 100 %, more where two
+        /// filled backgrounds would otherwise come closer than <see cref="PillGap"/> (a group pill reaches out
+        /// <see cref="GroupPad"/>, a lone button's tint stays <see cref="FillInset"/> inside its box). Buttons of one
+        /// group share their pill; a divider has no background, so the room it takes counts as gap.
+        /// </summary>
+        public static List<int> Places(IList<ToolButton> buttons, List<int> widths, double k)
+        {
+            var xs = new List<int>(widths.Count);
+            int spacing = Scale(2, k), gap = PillGap(k), at = 0;
+            int? lastRight = null;   // where the last filled background ends
+            for (int i = 0; i < widths.Count; i++)
+            {
+                var b = i < buttons.Count ? buttons[i] : null;
+                bool divider = b == null || b.Divider;
+                string group = divider ? null : b.Group;
+                bool groupStart = group != null && (i == 0 || buttons[i - 1].Group != group);
+                bool groupEnd = group != null && (i + 1 >= buttons.Count || buttons[i + 1].Group != group);
+                if (!divider && (group == null || groupStart) && lastRight.HasValue)
+                {
+                    int left = group != null ? -GroupPad(k) : FillInset(k);
+                    at = Math.Max(at, lastRight.Value + gap - left);
+                }
+                xs.Add(at);
+                if (!divider && (group == null || groupEnd)) lastRight = at + widths[i] + (group != null ? GroupPad(k) : -FillInset(k));
+                at += widths[i] + spacing;
+            }
+            return xs;
         }
 
         /// <summary>Width in pixels of the bar (with its grip) holding 'buttons' at 100 % scale, before any shrinking to fit the screen.</summary>
@@ -416,16 +456,17 @@ namespace PhanTrang
             using (var scratch = new Bitmap(1, 1))
             using (var g = Graphics.FromImage(scratch))
             using (var inline = Fonts.Get("uiSemi", 14))
-                return RowWidthAt(buttons.Select(b => WidthAt(b, 1, labels, g, inline)).ToList(), 1, true);
+                return RowWidthAt(buttons, buttons.Select(b => WidthAt(b, 1, labels, g, inline)).ToList(), 1, true);
         }
 
         /// <summary>Lays the buttons of 'row' left to right inside a tray at (x, y).</summary>
         void Lay(Row row, List<int> widths, int x, int y, bool grip = false)
         {
-            row.Tray = new Rectangle(x, y, RowWidth(widths, grip), trayH);
+            row.Tray = new Rectangle(x, y, RowWidth(row, widths, grip), trayH);
             row.Boxes.Clear();
             int at = x + inset + (grip ? gripW : 0);
-            foreach (int w in widths) { row.Boxes.Add(new Rectangle(at, y + inset, w, btnH)); at += w + spacing; }
+            var places = Places(row.Buttons, widths, k);
+            for (int i = 0; i < widths.Count; i++) row.Boxes.Add(new Rectangle(at + places[i], y + inset, widths[i], btnH));
         }
 
         /// <summary>Asks for the buttons again and lays everything out (smaller if the screen is narrow).</summary>
@@ -448,14 +489,14 @@ namespace PhanTrang
                 {
                     Measure();
                     using (var f = InlineFont()) { mainW = Widths(main, g, f); choiceW = Widths(choices, g, f); }
-                    int room = Math.Max(200, work.Width - (int)(24 * dpiScale)), need = RowWidth(mainW, true);
+                    int room = Math.Max(200, work.Width - (int)(24 * dpiScale)), need = RowWidth(main, mainW, true);
                     if (need <= room || attempt == 1) break;
                     k = k * room / need;   // one more pass at the scale that fits
                 }
                 if (coachText != null) noticeW = (int)Math.Ceiling(CoachWidth(g));
             }
 
-            int W = Math.Max(Math.Max(RowWidth(mainW, true), RowWidth(choiceW)), noticeW) + 8;
+            int W = Math.Max(Math.Max(RowWidth(main, mainW, true), RowWidth(choices, choiceW)), noticeW) + 8;
             int H = 2 * trayH + 2 * rowGap + noticeH + 8;
             if (buf == null || buf.W != W || buf.H != H)
             {
@@ -463,7 +504,7 @@ namespace PhanTrang
                 buf = new PixelBuffer(W, H);
             }
 
-            Lay(main, mainW, (W - RowWidth(mainW, true)) / 2, H - trayH - 4, true);
+            Lay(main, mainW, (W - RowWidth(main, mainW, true)) / 2, H - trayH - 4, true);
             choices.Boxes.Clear();
             choices.Tray = Rectangle.Empty;
             if (choices.Buttons.Count > 0)
@@ -472,7 +513,7 @@ namespace PhanTrang
                 string owner = Owner(openChoices);
                 int i = main.Buttons.FindIndex(b => b.Id == owner);
                 int centre = i >= 0 ? main.Boxes[i].Left + main.Boxes[i].Width / 2 : W / 2;
-                int width = RowWidth(choiceW);
+                int width = RowWidth(choices, choiceW);
                 Lay(choices, choiceW, Math.Max(4, Math.Min(W - width - 4, centre - width / 2)), main.Tray.Top - rowGap - trayH);
             }
             if (hover != null && (hover.Index >= hover.Row.Buttons.Count)) hover = null;
@@ -542,7 +583,7 @@ namespace PhanTrang
                 int last = i;
                 while (group != null && last + 1 < row.Buttons.Count && row.Buttons[last + 1].Group == group) last++;
                 if (group != null)
-                    using (var shape = Rounded(Rectangle.FromLTRB(row.Boxes[i].Left - Px(4), row.Boxes[i].Top, row.Boxes[last].Right + Px(4), row.Boxes[last].Bottom), Px(Ui.RadiusMedium)))
+                    using (var shape = Rounded(Rectangle.FromLTRB(row.Boxes[i].Left - GroupPad(k), row.Boxes[i].Top, row.Boxes[last].Right + GroupPad(k), row.Boxes[last].Bottom), Px(Ui.RadiusMedium)))
                     using (var fill = new SolidBrush(group == "board" ? Theme.Green : ModeTint)) g.FillPath(fill, shape);
                 i = last + 1;
             }
@@ -742,13 +783,15 @@ namespace PhanTrang
                 var chevron = p.Chevron;
                 var face = b.Split ? new Rectangle(r.X, r.Y, r.Width - chevron.Width, r.Height) : r;
                 // the ⌄ part as its own target: a pill level with the icon (true split buttons only; a menu button is one target)
+                // a lone button's tint keeps clear of its neighbours (see Places); inside a group the pill already sets it apart
+                var tint = b.Group == null ? Rectangle.Inflate(r, -FillInset(k), 0) : r;
                 var chevronPill = b.Split ? new Rectangle(chevron.X + Px(1), p.ChevronMid.Y - Px(14), chevron.Width - Px(2), Px(28)) : Rectangle.Empty;
 
                 // background: mode tab = green pill; board chip = white wash per part; tool = soft green tint and a bar underneath
                 if (b.Accent)
                 {
-                    Fill(g, r, Px(Ui.RadiusSmall), hot || hotChevron || open || b.On ? AccentHot : AccentSoft);
-                    using (var shape = Rounded(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Px(Ui.RadiusSmall)))
+                    Fill(g, tint, Px(Ui.RadiusSmall), hot || hotChevron || open || b.On ? AccentHot : AccentSoft);
+                    using (var shape = Rounded(new RectangleF(tint.X + 0.5f, tint.Y + 0.5f, tint.Width - 1, tint.Height - 1), Px(Ui.RadiusSmall)))
                     using (var edge = new Pen(Theme.Yellow, Math.Max(1, Px(1.2)))) g.DrawPath(edge, shape);
                 }
                 else if (chip)
@@ -763,7 +806,7 @@ namespace PhanTrang
                 }
                 else
                 {
-                    if (b.On || hot || hotChevron || open) Fill(g, r, Px(Ui.RadiusSmall), b.On ? Theme.GreenSoft : Theme.Hover);
+                    if (b.On || hot || hotChevron || open) Fill(g, b.Group == null ? tint : r, Px(Ui.RadiusSmall), b.On ? Theme.GreenSoft : Theme.Hover);
                     if (b.On)
                     {
                         // the bar under a lit tool, in the middle of its face; at least as wide as the icon's middle on the narrow
