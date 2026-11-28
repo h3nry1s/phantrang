@@ -78,6 +78,7 @@ namespace PhanTrang
             toolbar.MainButtons = MainButtons;
             toolbar.ChoiceButtons = ChoiceButtons;
             toolbar.Pressed = OnToolbar;
+            ClassSwitcher.OverBoard = show => OverBoard(show);   // «Lớp mới…» of the class menus, over a paused board (YC-029)
 
             hotKeys.Fired += id => OnShortcut((Shortcut)id);
             ApplyShortcuts();

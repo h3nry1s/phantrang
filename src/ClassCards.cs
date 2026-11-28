@@ -396,7 +396,8 @@ namespace PhanTrang
         public void Reload()
         {
             var next = ClassBook.Picker();
-            if (next != picker) { picker = next; name = null; reel.Clear(); spinStart = -1; }
+            // each class keeps who was called last: back from 6C, the card shows it again (YC-029)
+            if (next != picker) { picker = next; name = picker.Called.LastOrDefault(); reel.Clear(); spinStart = -1; }
             Invalidate();
         }
 
@@ -891,6 +892,13 @@ namespace PhanTrang
     /// </summary>
     static class ClassSwitcher
     {
+        /// <summary>
+        /// Set by the app: shows a dialog over the board (the board pauses, stays below it, Esc is the dialog's). «Lớp mới…»
+        /// of this menu goes through it; before, its name box opened under a live board that took the clicks and Esc (YC-029).
+        /// The list editor does not use it: it already runs over the board.
+        /// </summary>
+        public static Func<Func<IWin32Window, ClassInfo>, ClassInfo> OverBoard;
+
         public static void Show(Control owner, Point at, float k, Func<bool> editList)
         {
             var menu = Menu(owner, k, editList);
@@ -911,7 +919,12 @@ namespace PhanTrang
             }
             if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
             var add = new ToolStripMenuItem("Lớp mới…");
-            add.Click += (s, e) => { if (NewClass(owner, k) != null && editList != null) editList(); };
+            add.Click += (s, e) =>
+            {
+                var guard = OverBoard;   // the board steps back while the name is typed (YC-029)
+                var made = guard != null ? guard(o => NewClass(o, k)) : NewClass(owner, k);
+                if (made != null && editList != null) editList();
+            };
             menu.Items.Add(add);
             var edit = new ToolStripMenuItem("Sửa danh sách…");
             edit.Click += (s, e) => { if (editList != null) editList(); };

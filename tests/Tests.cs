@@ -1028,6 +1028,70 @@ static class T
             ClassBook.Switch(six.Id); ClassBook.Switch(a.Id);
             Eq("5,5", string.Join(",", ClassBook.LoadContest().Scores), "theo tệp khi tệp khác");
         }));
+        Run("Gọi tên: đổi sang lớp khác rồi về, thẻ vẫn hiện tên vừa gọi của lớp đó (YC-029)", () => inClassFolder("goi-ten-giu", () =>
+        {
+            var a = ClassBook.Create("Lớp của tôi");
+            ClassBook.SaveNames(new[] { "An", "Bình", "Chi", "Dũng" });
+            var b = ClassBook.Create("6C");
+            ClassBook.SaveNames(new[] { "Hoa", "Lan" });
+            ClassBook.Switch(a.Id);
+            var hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            var type = typeof(ClassBook).Assembly.GetType("PhanTrang.PickerCard", true);
+            Func<bool> noEdit = () => false;
+            using (var card = (System.Windows.Forms.Form)Activator.CreateInstance(type, hidden, null, new object[] { 1.0, new Sounds(), noEdit }, null))
+            {
+                var nameField = type.GetField("name", hidden);
+                Eq(null, nameField.GetValue(card), "chưa gọi ai");
+                type.GetMethod("Pressed", hidden).Invoke(card, new object[] { "spin" });
+                var called = (string)nameField.GetValue(card);
+                Check(called != null, "đã gọi một bạn");
+                ClassBook.Switch(b.Id);
+                Eq(null, nameField.GetValue(card), "6C chưa gọi ai");
+                ClassBook.Switch(a.Id);
+                Eq(called, nameField.GetValue(card), "về lớp cũ: vẫn hiện bạn vừa gọi");
+                type.GetMethod("Pressed", hidden).Invoke(card, new object[] { "again" });
+                Eq(null, nameField.GetValue(card), "«Gọi lại» xoá tên");
+                card.Close();
+            }
+        }));
+        Run("«Lớp mới…» ở menu đổi lớp (thanh, thẻ) mở qua lối tạm dừng bảng; hộp tên thuộc cửa sổ đó (YC-029)", () => inClassFolder("lop-moi-hop", () =>
+        {
+            var type = typeof(ClassBook).Assembly.GetType("PhanTrang.ClassSwitcher", true);
+            var guardField = type.GetField("OverBoard", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            Check(guardField != null, "có lối tạm dừng bảng");
+            if (guardField == null) return;
+            int paused = 0;
+            System.Windows.Forms.IWin32Window dialogOwner = null;
+            using (var pauseOwner = new System.Windows.Forms.Form { ShowInTaskbar = false, Opacity = 0, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Location = new Point(-20000, -20000) })
+            {
+                pauseOwner.Show();
+                Func<Func<System.Windows.Forms.IWin32Window, ClassInfo>, ClassInfo> guard = show => { paused++; return show(pauseOwner); };
+                guardField.SetValue(null, guard);
+                var closer = new System.Windows.Forms.Timer { Interval = 200 };
+                closer.Tick += (s, e) =>
+                {
+                    foreach (var f in System.Windows.Forms.Application.OpenForms.Cast<System.Windows.Forms.Form>().ToList())
+                        if (f.GetType().Name == "NameDialog") { dialogOwner = f.Owner; f.Close(); }
+                };
+                closer.Start();
+                try
+                {
+                    using (var hiddenOwner = new System.Windows.Forms.Form())
+                    {
+                        var made = hiddenOwner.Handle;
+                        Func<bool> noEdit = () => false;
+                        var menu = (System.Windows.Forms.ContextMenuStrip)type.GetMethod("Menu").Invoke(null, new object[] { hiddenOwner, 1f, noEdit });
+                        var add = menu.Items.Cast<System.Windows.Forms.ToolStripItem>().First(i => i.Text == "Lớp mới…");
+                        add.PerformClick();
+                        menu.Dispose();
+                    }
+                }
+                finally { closer.Stop(); closer.Dispose(); guardField.SetValue(null, null); }
+                Eq(1, paused, "bảng tạm dừng một lần");
+                Check(dialogOwner == pauseOwner, "hộp tên thuộc cửa sổ của lối tạm dừng");
+                Eq(0, ClassBook.List().Count, "huỷ thì không thêm lớp");
+            }
+        }));
         Run("đổi tên, xoá lớp: xoá lớp đang dạy thì sang lớp còn lại", () => inClassFolder("xoa", () =>
         {
             var a = ClassBook.Create("6A"); ClassBook.SaveNames(new[] { "An" });
