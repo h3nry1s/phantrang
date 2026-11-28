@@ -192,8 +192,8 @@ namespace PhanTrang
                     break;
                 case "class":
                     h("Lớp học");
-                    lead("Bấm nút vàng Lớp học trên thanh: đồ dùng cho cả lớp cùng nhìn lên màn chiếu. Nút ghi tên lớp đang dạy (Lớp 6A); khi đang đếm ngược, nút hiện số phút giây còn lại.");
-                    row("picker", "Đổi lớp", "Hàng Lớp học mở ra, bấm Đang dạy · Lớp 6A để chọn lớp khác, thêm lớp mới hoặc sửa danh sách tên.");
+                    lead("Bấm nút vàng Lớp học trên thanh: khung Lớp học mở ở mép trái màn hình, đồ dùng cho cả lớp cùng nhìn lên màn chiếu. Khung vẫn mở sau khi chọn hoạt động; bấm « hoặc bấm lại nút vàng để thu khung. Nút ghi tên lớp đang dạy (Lớp 6A); khi đang đếm ngược, nút hiện số phút giây còn lại.");
+                    row("picker", "Đổi lớp", "Ở mục Đang dạy, bấm tên lớp để đổi lớp; bấm + Lớp mới để thêm lớp, Sửa danh sách để sửa tên học sinh.");
                     row("timer", "Đếm ngược", "Chọn 30 giây đến 15 phút, thêm bớt từng 10 giây hoặc 1 phút. Hết giờ có chuông.");
                     row("picker", "Gọi tên", "Bấm Quay để gọi ngẫu nhiên. Ai cũng được gọi một lần rồi mới quay lại từ đầu.");
                     row("groups", "Chia nhóm", "Chọn số nhóm rồi bấm Chia nhóm. Bấm “→ Thi đua” để các nhóm thành đội thi đua.");

@@ -636,43 +636,68 @@ static class T
             c.ResetScores();
             Check(!c.CanUndo && c.Scores.All(x => x == 0), "làm lại từ đầu");
         });
-        Console.WriteLine("\nLớp học: đổi lớp không làm mất hàng «Lớp học» (YC-028)");
-        Run("bấm «Đang dạy · Lớp của tôi ⌄» rồi chọn 6C: hàng Gọi tên, Chia nhóm, Thi đua vẫn mở; nút khác trong hàng vẫn đóng hàng như cũ", () =>
+        Console.WriteLine("\nLớp học: khung dọc ở mép màn hình (YC-031)");
+        Func<int, string, List<ClassInfo>> fakeClasses = (n, prefix) => Enumerable.Range(0, n)
+            .Select(i => new ClassInfo { Id = "l" + i, Name = prefix + (6 + i / 4) + (char)('A' + i % 4), Count = 30 + i }).ToList();
+        Run("bấm hoạt động, dụng cụ, đổi lớp, lớp mới, sửa danh sách: khung vẫn mở; chỉ «« (và nút vàng) thu khung, ô thu hoặc nút vàng mở lại", () =>
         {
-            Eq("class", BarLayout.RowToKeep("more:" + BarLayout.ClassPick), "nút chọn lớp giữ hàng «Lớp học»");
-            Eq(null, BarLayout.RowToKeep("class:picker"), "Gọi tên: hàng đóng như cũ");
-            Eq(null, BarLayout.RowToKeep("tool:draw"), "nút khác");
-            Eq(null, BarLayout.RowToKeep(null), "không có gì");
+            foreach (var id in new[] { "class:picker", "class:groups", "class:contest", "class:timer", "class:ruler", "class:compass",
+                PanelLayout.ClassPrefix + "l2", PanelLayout.NewClass, PanelLayout.EditList, PanelLayout.AllClasses, null })
+            {
+                Check(PanelLayout.OpenAfter(true, id), "vẫn mở sau " + id);
+                Check(!PanelLayout.OpenAfter(false, id), "vẫn thu sau " + id);
+            }
+            Check(!PanelLayout.OpenAfter(true, PanelLayout.Collapse), "«« thu khung");
+            Check(PanelLayout.OpenAfter(false, PanelLayout.Expand), "ô thu mở khung");
+            Check(PanelLayout.OpenAfter(false, "more:class") && !PanelLayout.OpenAfter(true, "more:class"), "nút vàng (cả phần ⌄) bật/tắt khung");
+            Check(PanelLayout.OpenAfter(false, "class") && !PanelLayout.OpenAfter(true, "class"), "nút vàng bật/tắt khung");
 
-            var classSt = new BarState { InkHex = "FFFFFF", Tool = "draw", ClassName = "Lớp của tôi" };
-            var classBar = new Toolbar { MainButtons = () => BarLayout.Bar(classSt), ChoiceButtons = id => id == "class" ? BarLayout.ClassRow(classSt.ClassName, null) : BarLayout.More(classSt) };
+            // the real window, pressed through its own messages, with the app's rule for what stays open
+            bool open = true;
+            string current = "l0";
+            var classes = fakeClasses(3, "");
+            var lit = new HashSet<string>();
             var pressed = new List<string>();
-            classBar.Pressed = id =>
+            var panel = new ClassPanel { State = () => new PanelState { Classes = classes, CurrentId = current, Open = open, Lit = lit.Contains } };
+            panel.Pressed = id =>
             {
                 pressed.Add(id);
-                string keep = BarLayout.RowToKeep(id);   // what TeacherApp.OnToolbar does
-                if (keep != null && classBar.OpenChoices != keep) classBar.ToggleChoices(keep);
-                if (id == "more:" + BarLayout.ClassPick) classSt.ClassName = "6C";   // the teacher picks 6C in the class menu
+                open = PanelLayout.OpenAfter(open, id);   // what TeacherApp.OnPanel does
+                if (id.StartsWith(PanelLayout.ClassPrefix)) current = id.Substring(PanelLayout.ClassPrefix.Length);
+                if (id.StartsWith("class:")) lit.Add(id.Substring(6));   // the card opens
+                panel.Rebuild();
             };
-            classBar.ToggleChoices("class");
-            Eq("class", classBar.OpenChoices, "hàng «Lớp học» mở");
-            var hidden = BindingFlags.Instance | BindingFlags.NonPublic;
-            Func<string, Point> spot = id =>
+            var screen = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1032), Scale = 1 };
+            panel.Follow(screen, new Rectangle(240, 950, 1440, 72));
+            panel.Rebuild();
+            var glass = (GlassWindow)typeof(ClassPanel).GetField("glass", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(panel);
+            Action<string> press = id =>
             {
-                var box = classBar.ScreenBoxOf(id);
-                int left = (int)typeof(Toolbar).GetProperty("Left", hidden).GetValue(classBar, null), top = (int)typeof(Toolbar).GetProperty("Top", hidden).GetValue(classBar, null);
-                return new Point(box.X - left + 4, box.Y - top + box.Height / 2);
+                var box = panel.ScreenBoxOf(id);
+                Check(!box.IsEmpty, "có nút " + id);
+                var origin = (Point)typeof(ClassPanel).GetField("at", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(panel);
+                int x = box.X - origin.X + box.Width / 2, y = box.Y - origin.Y + box.Height / 2;
+                var lp = new IntPtr((y << 16) | (x & 0xFFFF));
+                Win32.SendMessage(glass.Handle, Win32.Wm.LButtonDown, IntPtr.Zero, lp);
+                Win32.SendMessage(glass.Handle, Win32.Wm.LButtonUp, IntPtr.Zero, lp);
             };
-            var pressAt = typeof(Toolbar).GetMethod("Click", hidden);
-            var q = spot(BarLayout.ClassPick);
-            pressAt.Invoke(classBar, new object[] { q.X, q.Y });
-            Eq("more:" + BarLayout.ClassPick, pressed.LastOrDefault(), "bấm trúng nút chọn lớp");
-            Eq("class", classBar.OpenChoices, "hàng «Lớp học» vẫn mở sau khi chọn lớp");
-            Check(!classBar.ScreenBoxOf("class:picker").IsEmpty, "nút Gọi tên vẫn bấm được ngay");
-            q = spot("class:picker");
-            pressAt.Invoke(classBar, new object[] { q.X, q.Y });
-            Eq("class:picker", pressed.LastOrDefault(), "bấm Gọi tên");
-            Eq(null, classBar.OpenChoices, "mở Gọi tên thì hàng đóng như cũ");
+            try
+            {
+                press("class:picker");
+                Eq("class:picker", pressed.LastOrDefault(), "bấm trúng Gọi tên");
+                Check(open && !panel.ScreenBoxOf("class:groups").IsEmpty, "Gọi tên mở thẻ, khung vẫn mở: Chia nhóm bấm được ngay");
+                press(PanelLayout.ClassPrefix + "l2");
+                Eq("l2", current, "đổi sang lớp thứ ba");
+                Check(open, "đổi lớp: khung vẫn mở");
+                press("class:ruler");
+                Check(open && lit.Contains("ruler") && lit.Contains("picker"), "thước kẻ ra, khung vẫn mở, Gọi tên vẫn sáng");
+                press(PanelLayout.Collapse);
+                Check(!open, "«« thu khung");
+                Check(panel.ScreenBoxOf("class:picker").IsEmpty && !panel.ScreenBoxOf(PanelLayout.Expand).IsEmpty, "chỉ còn ô thu");
+                press(PanelLayout.Expand);
+                Check(open && !panel.ScreenBoxOf("class:picker").IsEmpty, "bấm ô thu: khung mở lại");
+            }
+            finally { glass.DestroyHandle(); }
         });
         Console.WriteLine("\nLớp học: menu đổi lớp trên thẻ bấm được khi bảng đang bật (YC-026)");
         Func<System.Windows.Forms.Control, bool> inZones = w =>
@@ -1179,7 +1204,7 @@ static class T
             foreach (bool onBoard in new[] { true, false })
                 Check(!BarLayout.More(bar(onBoard, "draw")).Any(b => b.Id != null && b.Id.Contains("class")), "«Thêm» không có Lớp học");
         });
-        Run("nhãn «Lớp học» theo lớp đang dạy; hàng Lớp học: Đang dạy · lớp, 4 hoạt động icon to, 5 đồ dùng", () =>
+        Run("nhãn «Lớp học» theo lớp đang dạy; nút vàng sáng khi khung Lớp học mở, chữ gợi ý theo khung (YC-031)", () =>
         {
             Eq("Lớp học", BarLayout.ClassLabel(null), "chưa có lớp");
             Eq("Lớp học", BarLayout.ClassLabel("  "), "tên trống");
@@ -1188,25 +1213,131 @@ static class T
             Eq("lớp 7B", BarLayout.ClassLabel(" lớp 7B "), "chữ thường, bỏ cách");
             var s = bar(true, "draw");
             Eq("Lớp học", BarLayout.Bar(s).First(b => b.Id == "class").Label, "thanh: chưa có lớp");
-            s.ClassName = "6A";
-            Eq("Lớp 6A", BarLayout.Bar(s).First(b => b.Id == "class").Label, "thanh: Lớp 6A");
+            s.ClassName = "6C";
+            var chip = BarLayout.Bar(s).First(b => b.Id == "class");
+            Eq("Lớp 6C", chip.Label, "thanh: Lớp 6C");
+            Check(!chip.On && chip.Tip.Contains("Mở khung Lớp học"), "khung thu: nút không sáng, gợi ý mở khung");
+            s.PanelOpen = true;
+            chip = BarLayout.Bar(s).First(b => b.Id == "class");
+            Check(chip.On && chip.Tip.Contains("Thu khung Lớp học"), "khung mở: nút sáng, gợi ý thu khung");
+            Check(chip.Split && chip.OpensMenu, "vẫn tách ⌄ như «Bảng»: cả nút một lần bấm");
             s.Full = true;
             var full = BarLayout.Bar(s).First(b => b.Id == "class");
-            Check(full.Accent && full.Label == "Lớp 6A", "thanh Đầy đủ: cùng nút vàng, cùng tên lớp");
-
-            var row = BarLayout.ClassRow("6A", id => id == "timer" || id == "ruler");
-            Eq("class:pick class:timer class:picker class:groups class:contest class:ruler class:protractor class:set45 class:set30 class:compass",
-                string.Join(" ", buttonIds(row)), "các nút");
-            Eq("Đang dạy · Lớp 6A", row[0].Label, "chọn lớp");
-            Check(row[0].OpensMenu && row[0].Id == BarLayout.ClassPick, "chọn lớp mở menu lớp");
-            Eq("Đang dạy · Chưa có lớp", BarLayout.ClassRow(null, null)[0].Label, "chưa có lớp");
-            Check(row.Where(b => b.Id != null && new[] { "class:timer", "class:picker", "class:groups", "class:contest" }.Contains(b.Id)).All(b => b.Big), "4 hoạt động icon to");
-            Check(!row.First(b => b.Id == "class:ruler").Big, "đồ dùng icon thường");
-            Check(row.First(b => b.Id == "class:timer").On && row.First(b => b.Id == "class:ruler").On && !row.First(b => b.Id == "class:picker").On, "sáng khi đang mở");
-            Check(Toolbar.NaturalWidth(BarLayout.ClassRow("Lớp của tôi", null), true) <= 1280 - 24, "hàng Lớp học vừa màn 1280 px");
+            Check(full.Accent && full.Label == "Lớp 6C" && full.On, "thanh Đầy đủ: cùng nút vàng, cùng tên lớp, cùng sáng");
             s.Full = false;
-            Check(Toolbar.NaturalWidth(BarLayout.Bar(s), true) <= 1280 - 24, "thanh Gọn có Lớp 6A vừa 1280 px");
+            Check(Toolbar.NaturalWidth(BarLayout.Bar(s), true) <= 1280 - 24, "thanh Gọn có Lớp 6C vừa 1280 px");
         });
+        Run("khung Lớp học: tiêu đề và ««, Đang dạy (lớp đang dạy được đánh dấu), Lớp mới, Sửa danh sách, 4 hoạt động 2×2, 5 dụng cụ; điểm ảnh nguyên ở mọi cỡ", () =>
+        {
+            foreach (double k in new[] { 0.8, 1.0, 1.25, 1.5, 1.875 })
+            {
+                string at = " k=" + k;
+                var st = new PanelState { Classes = fakeClasses(3, ""), CurrentId = "l2", Open = true, Lit = id => id == "contest" || id == "set30" };
+                Size size;
+                var items = PanelLayout.Arrange(st, k, out size);
+                Eq(PanelLayout.Width(k), size.Width, "rộng" + at);
+                Check(size.Height < 1032 * k * 0.75, "không cao quá 3/4 màn" + at + ": " + size.Height);
+                var whole = new Rectangle(Point.Empty, size);
+                foreach (var it in items) Check(whole.Contains(it.Box), it.Kind + " " + it.Id + " trong khung" + at);
+                var press = items.Where(i => i.Id != null).ToList();
+                for (int a = 0; a < press.Count; a++)
+                    for (int b = a + 1; b < press.Count; b++)
+                        Check(!press[a].Box.IntersectsWith(press[b].Box), press[a].Id + " không chồng " + press[b].Id + at);
+                Eq("ĐANG DẠY HOẠT ĐỘNG DỤNG CỤ", string.Join(" ", items.Where(i => i.Kind == "section").Select(i => i.Label)), "các mục" + at);
+                Eq("Lớp học", items.First(i => i.Kind == "title").Label, "tiêu đề" + at);
+                var title = items.First(i => i.Kind == "title").Box;
+                Check(title.Contains(items.First(i => i.Id == PanelLayout.Collapse).Box), "«« trên tiêu đề" + at);
+                var rows = items.Where(i => i.Kind == "class").ToList();
+                Eq("6A 6B 6C", string.Join(" ", rows.Select(i => i.Label)), "các lớp" + at);
+                Eq("32 tên", rows[2].Note, "sĩ số" + at);
+                Check(rows[2].On && !rows[0].On && !rows[1].On, "lớp đang dạy được đánh dấu" + at);
+                Check(rows.Last().Box.Bottom <= items.First(i => i.Id == PanelLayout.NewClass).Box.Top, "Lớp mới dưới danh sách" + at);
+                Eq(items.First(i => i.Id == PanelLayout.NewClass).Box.Top, items.First(i => i.Id == PanelLayout.EditList).Box.Top, "Lớp mới, Sửa danh sách một hàng" + at);
+                var acts = items.Where(i => i.Kind == "activity").ToList();
+                Eq("class:picker class:groups class:contest class:timer", string.Join(" ", acts.Select(i => i.Id)), "hoạt động theo bản duyệt" + at);
+                Check(acts.All(i => i.Box.Size == acts[0].Box.Size), "ô hoạt động bằng nhau" + at);
+                Eq(acts[0].Box.Top, acts[1].Box.Top, "2 cột" + at); Eq(acts[0].Box.Left, acts[2].Box.Left, "2 hàng" + at);
+                Check(acts[2].On && !acts[0].On, "Thi đua đang mở thì sáng" + at);
+                var tools = items.Where(i => i.Kind == "instrument").ToList();
+                Eq("class:ruler class:protractor class:set45 class:set30 class:compass", string.Join(" ", tools.Select(i => i.Id)), "dụng cụ" + at);
+                Check(tools.All(i => i.Box.Size == tools[0].Box.Size && i.Box.Top == tools[0].Box.Top), "ô dụng cụ bằng nhau, một hàng" + at);
+                Eq(acts[0].Box.Left, tools[0].Box.Left, "lề trái thẳng" + at);
+                Eq(acts[1].Box.Right, tools[4].Box.Right, "lề phải thẳng" + at);
+                Eq(size.Width - tools[4].Box.Right, tools[0].Box.Left, "lề hai bên bằng nhau" + at);
+                Check(tools[3].On && tools[2].Note == "45°" && tools[3].Note == "30°", "ê-ke ghi góc, ê-ke 30° đang ra thì sáng" + at);
+                Check(acts.Last().Box.Bottom < tools[0].Box.Top, "Dụng cụ dưới Hoạt động" + at);
+
+                var tab = PanelLayout.Arrange(new PanelState { Open = false }, k, out size);
+                Eq(1, tab.Count, "thu lại: một ô" + at);
+                Eq(PanelLayout.Expand, tab[0].Id, "ô thu mở khung" + at);
+                Eq(PanelLayout.TabSize(k), size, "cỡ ô thu" + at);
+                Check(size.Width * 4 < PanelLayout.Width(k), "ô thu mảnh" + at);
+            }
+            Size none;
+            var empty = PanelLayout.Arrange(new PanelState { Open = true }, 1, out none);
+            Check(empty.Any(i => i.Kind == "empty" && i.Label == "Chưa có lớp"), "chưa có lớp");
+            Check(empty.Any(i => i.Id == PanelLayout.NewClass), "chưa có lớp vẫn có «Lớp mới»");
+        });
+        Run("khung Lớp học: nhiều lớp thì hiện tối đa 6 dòng, luôn có lớp đang dạy, và «Tất cả n lớp…»", () =>
+        {
+            bool more;
+            Eq(3, PanelLayout.Shown(fakeClasses(3, ""), "l0", out more).Count, "3 lớp"); Check(!more, "đủ chỗ");
+            Eq(6, PanelLayout.Shown(fakeClasses(6, ""), "l5", out more).Count, "6 lớp"); Check(!more, "6 vẫn đủ chỗ");
+            var many = fakeClasses(12, "");
+            var shown = PanelLayout.Shown(many, "l9", out more);
+            Check(more, "12 lớp: có «Tất cả»");
+            Eq(5, shown.Count, "5 dòng và dòng «Tất cả»");
+            Eq("l0 l1 l2 l3 l9", string.Join(" ", shown.Select(c => c.Id)), "các lớp đầu, lớp đang dạy thay dòng cuối");
+            Eq("l0 l1 l2 l3 l4", string.Join(" ", PanelLayout.Shown(many, "l2", out more).Select(c => c.Id)), "lớp đang dạy ở đầu: giữ thứ tự");
+            Size size;
+            var items = PanelLayout.Arrange(new PanelState { Classes = many, CurrentId = "l9", Open = true }, 1, out size);
+            Eq("Tất cả 12 lớp…", items.First(i => i.Id == PanelLayout.AllClasses).Label, "dòng «Tất cả»");
+            Eq(PanelLayout.ClassPrefix + "l9", items.Where(i => i.Kind == "class").Last().Id, "đổi lớp bằng id");
+            PanelLayout.Arrange(new PanelState { Classes = fakeClasses(30, ""), Open = true }, 1.5, out size);
+            Check(size.Height <= 1032, "30 lớp, cỡ 1,5: vẫn vừa màn 1080p: " + size.Height);
+        });
+        Run("khung Lớp học: ở mép trái (hoặc phải) vùng làm việc, không đè lên thanh công cụ, theo màn hình của thanh, thu nhỏ khi không đủ cao", () =>
+        {
+            var work = new RECT(0, 0, 1920, 1032);
+            int w = PanelLayout.Width(1), m = PanelLayout.Margin(true, 1);
+            var p = PanelLayout.Place(work, new Size(w, 600), false, true, Rectangle.Empty, 1);
+            Eq(m, p.X, "mép trái");
+            Eq((1032 - 600) / 2, p.Y, "giữa chiều cao");
+            Eq(1920 - m - w, PanelLayout.Place(work, new Size(w, 600), true, true, Rectangle.Empty, 1).X, "mép phải");
+            var tab = PanelLayout.TabSize(1);
+            Eq(0, PanelLayout.Place(work, tab, false, false, Rectangle.Empty, 1).X, "ô thu sát mép trái");
+            Eq(1920 - tab.Width, PanelLayout.Place(work, tab, true, false, Rectangle.Empty, 1).X, "ô thu sát mép phải");
+            // a bar 1400 px wide at the bottom reaches under the panel: the panel stays above it
+            var wide = new Rectangle(260, 950, 1400, 72);
+            p = PanelLayout.Place(work, new Size(w, 800), false, true, wide, 1);
+            Check(p.Y + 800 <= wide.Top - 10, "trên thanh: " + p.Y);
+            Eq(wide.Top - 10 - m, PanelLayout.Room(work, w, false, true, wide, 1), "chỗ còn lại trên thanh");
+            var narrow = new Rectangle(700, 950, 520, 72);   // a narrow bar in the middle: not in the panel's column
+            Eq(1032 - 2 * m, PanelLayout.Room(work, w, false, true, narrow, 1), "thanh giữa không ảnh hưởng");
+            Eq((1032 - 800) / 2, PanelLayout.Place(work, new Size(w, 800), false, true, narrow, 1).Y, "thanh giữa: khung vẫn giữa chiều cao");
+            var high = new Rectangle(0, 80, 1600, 72);   // the bar dragged to the top: the panel goes below it
+            Check(PanelLayout.Place(work, new Size(w, 600), false, true, high, 1).Y >= high.Bottom + 10, "thanh ở trên: khung ở dưới");
+            Near(0.9, PanelLayout.Fit(1.0, 1000, 900), 1e-9, "thu theo tỉ lệ");
+            Eq(1.25, PanelLayout.Fit(1.25, 700, 900), "vừa thì giữ cỡ");
+            Eq(0.5, PanelLayout.Fit(1.0, 4000, 100), "không nhỏ hơn một nửa");
+            // the second monitor, left of the main one (negative coordinates), at 150 %
+            var second = new RECT(-2880, 0, 0, 1620 - 72);
+            p = PanelLayout.Place(second, new Size(PanelLayout.Width(1.5), 800), false, true, Rectangle.Empty, 1.5);
+            Eq(-2880 + PanelLayout.Margin(true, 1.5), p.X, "màn hình thứ hai: mép trái của nó");
+            Check(p.Y >= 0 && p.Y + 800 <= second.Bottom, "trong vùng làm việc màn thứ hai");
+        });
+        Run("khung Lớp học: nhớ mở/thu và bên màn hình trong caidat.ini (mặc định: thu, bên trái)", () => inClassFolder("khung", () =>
+        {
+            Check(!Settings.ClassPanelOpen, "mặc định thu (không che slide)");
+            Eq("left", Settings.ClassPanelSide, "mặc định bên trái");
+            Settings.ClassPanelOpen = true;
+            Settings.ClassPanelSide = "right";
+            Settings.Load();
+            Check(Settings.ClassPanelOpen, "nhớ mở");
+            Eq("right", Settings.ClassPanelSide, "nhớ bên phải");
+            Settings.ClassPanelSide = "giua";
+            Eq("left", Settings.ClassPanelSide, "giá trị lạ: bên trái");
+        }));
         Run("huy hiệu đếm ngược trên «Lớp học»: mm:ss khi đang đếm, không có khi không đếm", () =>
         {
             Eq(null, BarLayout.Badge(-1), "không đếm");
@@ -2449,8 +2580,6 @@ static class T
                         rows.Add(BarLayout.More(st));
                         rows.Add(BarLayout.PenChoices(st));
                     }
-            rows.Add(BarLayout.ClassRow("6A", x => x == "timer"));
-            rows.Add(BarLayout.ClassRow(null, null));
             using (var scratch = new Bitmap(1, 1))
             using (var g = Graphics.FromImage(scratch))
                 foreach (double k in new[] { 0.8, 1.0, 1.25, 1.5, 1.875 })
@@ -2601,7 +2730,6 @@ static class T
             };
             var rows = new List<List<ToolButton>>();
             foreach (var st in states) { rows.Add(BarLayout.Bar(st)); rows.Add(BarLayout.More(st)); rows.Add(BarLayout.PenChoices(st)); }
-            rows.Add(BarLayout.ClassRow("6A", x => x == "timer"));
             int pairs = 0;
             using (var scratch = new Bitmap(1, 1))
             using (var g = Graphics.FromImage(scratch))
@@ -2679,6 +2807,29 @@ static class T
                     Check(one.Width > 300 && one.Height > 40, "có ảnh thanh k=" + k + ": " + one.Width + "×" + one.Height);
                     Check(two.Height > one.Height + 40 * k, "hàng «Thêm» ở trên k=" + k);
                     if (k == 1.0) baseW = one.Width; else Near(k, one.Width / (double)baseW, 0.06, "ảnh to theo tỉ lệ " + k);
+                }
+            }
+        });
+        Run("--panel-shot: khung Lớp học vẽ thẳng ra ảnh ở 100 %, 125 %, 150 % (mở và thu), to theo tỉ lệ", () =>
+        {
+            int baseW = 1, baseH = 1;
+            var shotClasses = new List<ClassInfo> { new ClassInfo { Id = "a", Name = "Lớp 6A", Count = 40 }, new ClassInfo { Id = "c", Name = "Lớp 6C", Count = 38 } };
+            foreach (double k in new[] { 1.0, 1.25, 1.5 })
+            {
+                var shotPanel = new ClassPanel();
+                using (var open = shotPanel.Picture(k, new PanelState { Classes = shotClasses, CurrentId = "c", Open = true }, "class:groups"))
+                using (var tab = shotPanel.Picture(k, new PanelState { Classes = shotClasses, CurrentId = "c", Open = false }))
+                {
+                    double f = Settings.ToolbarSizeFactor;   // sized like the toolbar (Cài đặt › cỡ thanh)
+                    Eq(PanelLayout.Width(k * f) + 2 * (int)Math.Round(16 * k * f), open.Width, "rộng như bố cục k=" + k);
+                    Check(open.Height > 400 * k * f, "có ảnh khung k=" + k + ": " + open.Width + "×" + open.Height);
+                    Check(tab.Width * 3 < open.Width && tab.Height * 3 < open.Height, "ô thu nhỏ hơn nhiều k=" + k);
+                    // the paper of the panel, not the board, at the middle of its first activity tile's left edge region
+                    var paper = open.GetPixel(open.Width / 2, open.Height / 2);
+                    Check(!Dark(paper), "khung sáng màu giấy k=" + k);
+                    Check(Dark(open.GetPixel(2, 2)), "nền bảng xanh quanh khung k=" + k);
+                    if (k == 1.0) { baseW = open.Width; baseH = open.Height; }
+                    else { Near(k, open.Width / (double)baseW, 0.06, "rộng theo tỉ lệ " + k); Near(k, open.Height / (double)baseH, 0.06, "cao theo tỉ lệ " + k); }
                 }
             }
         });

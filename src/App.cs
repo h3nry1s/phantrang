@@ -21,6 +21,7 @@ namespace PhanTrang
         readonly Control ui = new Control();          // a handle on the UI thread to post work to
         readonly ScreenLayer layer = new ScreenLayer();
         readonly Toolbar toolbar = new Toolbar();
+        readonly ClassPanel panel = new ClassPanel();  // «Lớp học» at the screen side (YC-031)
         readonly ClickGate gate = new ClickGate();
         readonly HotKeyWindow hotKeys = new HotKeyWindow();
         readonly QuickButton quick = new QuickButton();
@@ -73,11 +74,13 @@ namespace PhanTrang
             geo.StrokeBegin = p => { if (!on) return; var at = OnPage(p); Stage.EndAll(); Stage.BeginStroke(at, false); };
             geo.StrokeTo = p => { if (on && Stage.IsDrawing) Stage.ExtendStroke(OnPage(p)); };
             geo.StrokeEnd = () => { if (!on) return; Stage.EndAll(); Refresh(); };
-            geo.Changed += () => { toolbar.Rebuild(); if (on) Frame(); };
+            geo.Changed += () => { RefreshClassUi(); if (on) Frame(); };
 
             toolbar.MainButtons = MainButtons;
             toolbar.ChoiceButtons = ChoiceButtons;
             toolbar.Pressed = OnToolbar;
+            panel.State = PanelNow;
+            panel.Pressed = OnPanel;
             ClassSwitcher.OverBoard = show => OverBoard(show);   // «Lớp mới…» of the class menus, over a paused board (YC-029)
 
             hotKeys.Fired += id => OnShortcut((Shortcut)id);
@@ -128,6 +131,7 @@ namespace PhanTrang
             if (typePanel != null) typePanel.Refresh2();
             if (typePanel != null && !typePanel.IsDisposed && Math.Abs(typePanel.SizeSetting - Settings.TypePanelSize) > 0.001) Post(RebuildTypePanel);
             toolbar.Rebuild();
+            if (panel.Active) panel.Rebuild();   // its size follows the toolbar's
             toolbar.ReloadPlace();
             gate.BypassKey = Settings.InteractVk;
             UpdateQuickButton();
@@ -300,6 +304,7 @@ namespace PhanTrang
             Stage.SetBoard("none");
             layer.Hide();
             toolbar.Hide();
+            panel.Hide();
             geo.HideAll();
             BlankCursor.Lift();
             SetTrayIcon(false);
@@ -365,6 +370,8 @@ namespace PhanTrang
             Bitmap shot = null;
             layer.Hide();
             toolbar.Hide();
+            bool panelShown = panel.Active;
+            panel.Hide();   // not in the picture
             try
             {
                 ScreenCapture.Settle();
@@ -380,6 +387,7 @@ namespace PhanTrang
             {
                 layer.Show();
                 toolbar.Show();
+                if (panelShown) panel.Show();
                 showBarUntil = Math.Max(showBarUntil, Now + 1.5);
             }
             if (Stage.Book.Frozen == null) return false;
@@ -738,11 +746,13 @@ namespace PhanTrang
             bool offBoard = !BoardScreen.Owns(layer.Monitor, p.X, p.Y);
             if (offBoard && leftHeld) { leftHeld = false; Stage.EndAll(); Stage.Look.Held = false; toolbar.Rebuild(); }
 
+            FollowPanel(p);
             var zones = Zones(now);
             bool overZone = zones.Any(z => z.Contains(p.X, p.Y));
             if (!overZone && geo.Hit(p.X, p.Y)) overZone = true;   // on a ruler or a protractor: the Windows pointer, to grab it
             // over the toolbar the Windows pointer comes back, so the chalk never hides the buttons
             if (toolbar.Revealed && toolbar.ScreenRects.Any(r => r.Contains(p.X, p.Y))) overZone = true;
+            if (panel.ScreenBox.Contains(p.X, p.Y)) overZone = true;   // and over the «Lớp học» panel
 
             bool drawing = Stage.IsDrawing;
             bool bypass = gate.BypassHeld && Stage.Book.Frozen == null;
@@ -764,6 +774,8 @@ namespace PhanTrang
 
             var holes = new List<RECT>(zones);
             if (toolbar.Revealed) holes.AddRange(toolbar.ScreenRects);
+            var pb = panel.ScreenBox;
+            if (!pb.IsEmpty) holes.Add(new RECT(pb.Left, pb.Top, pb.Right, pb.Bottom));   // its clicks are its own
             gate.Holes = holes.ToArray();
             UpdateInput();
             UpdateTouch(bypass, overZone);
@@ -780,11 +792,24 @@ namespace PhanTrang
             if (frames.Interval != interval) frames.Interval = interval;
         }
 
+        /// <summary>
+        /// The «Lớp học» panel follows the toolbar's monitor and keeps clear of the bar; it shows while the bar is not
+        /// folded (Thu gọn), as its tab when the teacher folded the panel.
+        /// </summary>
+        void FollowPanel(POINT p)
+        {
+            if (toolbar.HasMonitor) panel.Follow(toolbar.Monitor, toolbar.ScreenTray);
+            bool wanted = on && !collapsed;
+            if (wanted != panel.Active) { if (wanted) panel.Show(); else panel.Hide(); }
+            panel.Hover(p.X, p.Y);
+        }
+
         /// <summary>Keeps the layering right: the ink layer, then our windows above it, then the toolbar on top.</summary>
         void Restack()
         {
             if (dialogOpen) return;   // the open/save dialog stays above the board
             layer.Raise();
+            panel.Raise();   // above the board, below the cards, the instruments and the bar
             foreach (var f in Floating)
                 if (f != null && !f.IsDisposed && f.Visible && f.WindowState != FormWindowState.Minimized)
                     Win32.SetWindowPos(f.Handle, Win32.Topmost, 0, 0, 0, 0, Win32.Swp.KeepPlace);

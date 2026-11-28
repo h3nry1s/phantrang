@@ -22,10 +22,60 @@ namespace PhanTrang
         static readonly string[][] ClassTools = BarLayout.ClassTools;
         static readonly string[][] Instruments = BarLayout.Instruments;
 
-        /// <summary>The «Lớp học» row: the class picker, the activities (lit while their card is open), the instruments (lit while out).</summary>
-        List<ToolButton> ClassChoices()
+        /// <summary>An activity whose card is open, or an instrument that is out (lit in the «Lớp học» panel).</summary>
+        bool ClassToolOut(string id) { return cards.Any(c => c.Tag as string == id) || (Instruments.Any(t => t[0] == id) && geo.Has(id)); }
+
+        // ---- the «Lớp học» panel at the screen side (YC-031; it replaces the row that opened above the bar) ----
+
+        /// <summary>What the panel shows right now.</summary>
+        PanelState PanelNow()
         {
-            return BarLayout.ClassRow(CurrentClassName, id => cards.Any(c => c.Tag as string == id) || (Instruments.Any(t => t[0] == id) && geo.Has(id)));
+            return new PanelState
+            {
+                Classes = Classes(), CurrentId = CurrentClassId, Lit = ClassToolOut,
+                Open = Settings.ClassPanelOpen, Right = Settings.ClassPanelSide == "right",
+            };
+        }
+
+        /// <summary>The bar and the panel show the class tools again (a card opened or closed, an instrument, another class).</summary>
+        void RefreshClassUi()
+        {
+            toolbar.Rebuild();
+            if (panel.Active) panel.Rebuild();
+        }
+
+        /// <summary>Opens the panel or folds it into its tab; remembered for the next lesson.</summary>
+        void SetPanelOpen(bool open)
+        {
+            if (open && !Settings.ClassPanelOpen) Usage.Count("bar.class");
+            Settings.ClassPanelOpen = open;
+            RefreshClassUi();
+        }
+
+        /// <summary>
+        /// A press in the panel. Only «« (and the tab) fold or open it: after an activity, an instrument, another class,
+        /// «Lớp mới» or «Sửa danh sách» it stays as it is until the teacher folds it (owner, YC-031 b).
+        /// </summary>
+        void OnPanel(string id)
+        {
+            if (id == null) return;
+            bool open = Settings.ClassPanelOpen, next = PanelLayout.OpenAfter(open, id);
+            if (next != open) { SetPanelOpen(next); return; }
+            if (id.StartsWith(PanelLayout.ClassPrefix, StringComparison.Ordinal)) { SwitchClass(id.Substring(PanelLayout.ClassPrefix.Length)); return; }   // open cards follow (YC-028)
+            switch (id)
+            {
+                case PanelLayout.NewClass: AddClass(); return;
+                case PanelLayout.EditList: EditRoster(); return;
+                case PanelLayout.AllClasses: ShowClassMenuBeside(panel.ScreenBoxOf(id)); return;
+            }
+            if (id.StartsWith("class:", StringComparison.Ordinal)) { toolbar.CloseChoices(); ClassTool(id.Substring(6)); }
+        }
+
+        /// <summary>«+ Lớp mới» of the panel: the name over a paused board (like the class menu, YC-029), then its list.</summary>
+        void AddClass()
+        {
+            var made = OverBoard(o => ClassSwitcher.NewClass(o, (float)CardScale));
+            if (made != null) EditRoster();
         }
 
         /// <summary>A "Lớp học" choice: open (or bring forward) a card, or put an instrument out / away.</summary>
@@ -73,11 +123,11 @@ namespace PhanTrang
             card.Location = new Point(
                 Math.Max(area.Left, Math.Min(area.Right - card.Width, area.Left + (area.Width - card.Width) / 2 + shift)),
                 Math.Max(area.Top, Math.Min(area.Bottom - card.Height, area.Top + (area.Height - card.Height) / 3 + shift)));
-            card.Closing2 += c => { cards.Remove(c); toolbar.Rebuild(); };
+            card.Closing2 += c => { cards.Remove(c); RefreshClassUi(); };
             cards.Add(card);
             card.Show();
             if (card is TimerCard) WatchCountdown();
-            toolbar.Rebuild();
+            RefreshClassUi();
             if (on) { Restack(); Frame(); }
         }
 
@@ -164,7 +214,7 @@ namespace PhanTrang
             if (!classWatched)
             {
                 classWatched = true;
-                ClassChanged += () => { if (toolbar != null) toolbar.Rebuild(); };
+                ClassChanged += () => { if (toolbar != null) RefreshClassUi(); };
             }
             return CurrentClassName;
         }
@@ -203,13 +253,12 @@ namespace PhanTrang
             badgeTicker.Start();
         }
 
-        /// <summary>The window the «Lớp mới…» dialog of the bar's class menu belongs to (never shown; the dialog is topmost itself).</summary>
+        /// <summary>The window the «Lớp mới…» dialog of the panel's class menu belongs to (never shown; the dialog is topmost itself).</summary>
         Form classMenuOwner;
 
-        /// <summary>«Đang dạy · Lớp 6A ⌄» in the «Lớp học» row: the class menu (classes, «Lớp mới…», «Sửa danh sách…») just above it.</summary>
-        void ShowClassPicker()
+        /// <summary>«Tất cả n lớp…» in the panel (more classes than it lists): the class menu beside it, the panel stays open.</summary>
+        void ShowClassMenuBeside(Rectangle box)
         {
-            var box = toolbar.ScreenBoxOf(BarLayout.ClassPick);   // the «Lớp học» row stays open under the menu (YC-028)
             if (box.IsEmpty) { var p = Cursor.Position; box = new Rectangle(p.X, p.Y, 1, 1); }
             if (classMenuOwner == null || classMenuOwner.IsDisposed)
                 classMenuOwner = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Size = new Size(1, 1), StartPosition = FormStartPosition.Manual, Opacity = 0 };
@@ -223,7 +272,8 @@ namespace PhanTrang
                 MenuShown(false);
                 classMenuOwner.BeginInvoke(new Action(picker.Dispose));
             };
-            picker.Show(new Point(box.Left, box.Top - 4), ToolStripDropDownDirection.AboveRight);
+            bool right = Settings.ClassPanelSide == "right";
+            picker.Show(new Point(right ? box.Left - 4 : box.Right + 4, box.Top), right ? ToolStripDropDownDirection.BelowLeft : ToolStripDropDownDirection.BelowRight);
         }
     }
 }

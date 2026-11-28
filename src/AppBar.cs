@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -30,6 +30,8 @@ namespace PhanTrang
         public string ClassName;
         /// <summary>Seconds left on a running countdown (a badge on «Lớp học»), or -1.</summary>
         public double TimerLeft = -1;
+        /// <summary>The «Lớp học» panel is open (not folded into its tab): the button is lit (YC-031).</summary>
+        public bool PanelOpen;
     }
 
     /// <summary>
@@ -69,7 +71,7 @@ namespace PhanTrang
 
         static ToolButton Sized(ToolButton b, int width) { b.Width = width; return b; }
 
-        /// <summary>The countdown and the three class activities of the «Lớp học» row: id, label, tip.</summary>
+        /// <summary>The countdown and the three class activities (the «Lớp học» panel and the tray menu): id, label, tip.</summary>
         public static readonly string[][] ClassTools =
         {
             new[] { "timer", "Đếm ngược", "Đồng hồ đếm ngược, hết giờ có chuông" },
@@ -78,7 +80,7 @@ namespace PhanTrang
             new[] { "contest", "Thi đua", "Bảng điểm thi đua giữa các tổ, nhóm" },
         };
 
-        /// <summary>The geometry instruments of the «Lớp học» row: id, icon, label, tip.</summary>
+        /// <summary>The geometry instruments (the «Lớp học» panel and the tray menu): id, icon, label, tip.</summary>
         public static readonly string[][] Instruments =
         {
             new[] { "ruler", "ruler", "Thước kẻ", "Kéo để dời, núm vàng để xoay. Vẽ sát mép thước thành đường thẳng" },
@@ -87,19 +89,6 @@ namespace PhanTrang
             new[] { "set30", "setsquare", "Ê-ke 30°", "Ê-ke 30° – 60°" },
             new[] { "compass", "compass", "Com-pa", "Kéo đầu phấn để vẽ cung tròn, kéo chân để mở rộng" },
         };
-
-        /// <summary>The first button of the «Lớp học» row: «Đang dạy · Lớp 6A ⌄», it opens the class menu.</summary>
-        public const string ClassPick = "class:pick";
-
-        /// <summary>
-        /// The row that must stay open after a press of the bar (the toolbar closes its row on any choice), or null.
-        /// «Đang dạy · Lớp 6A ⌄» only opens the class menu: the «Lớp học» row stays, so after picking 6C the teacher
-        /// still has Gọi tên, Chia nhóm, Thi đua under the hand (YC-028).
-        /// </summary>
-        public static string RowToKeep(string pressed)
-        {
-            return pressed == "more:" + ClassPick ? "class" : null;
-        }
 
         /// <summary>The «Lớp học» button's label: «Lớp 6A» (a name already starting with «Lớp» stays), «Lớp học» when there is no class.</summary>
         public static string ClassLabel(string name)
@@ -117,36 +106,19 @@ namespace PhanTrang
             return string.Format("{0:00}:{1:00}", s / 60, s % 60);
         }
 
-        /// <summary>The chalk-yellow «Lớp học» button: the class being taught, ⌄, and the countdown badge while one runs.</summary>
+        /// <summary>
+        /// The chalk-yellow «Lớp học» button: the class being taught, ⌄, and the countdown badge while one runs. It opens or
+        /// folds the «Lớp học» panel at the screen side (YC-031; before, a row above the bar), lit while the panel is open.
+        /// </summary>
         static ToolButton ClassButton(BarState s, int width)
         {
             return new ToolButton
             {
                 Id = "class", Icon = "class", Label = ClassLabel(s.ClassName), OpensMenu = true, Split = true, Width = width, Accent = true,
-                Badge = Badge(s.TimerLeft),
-                Tip = (s.ClassName == null ? "" : "Đang dạy " + ClassLabel(s.ClassName) + " · ") + "Đếm ngược, gọi tên, chia nhóm, thi đua, thước kẻ, com-pa…",
+                Badge = Badge(s.TimerLeft), On = s.PanelOpen,
+                Tip = (s.ClassName == null ? "" : "Đang dạy " + ClassLabel(s.ClassName) + " · ")
+                    + (s.PanelOpen ? "Thu khung Lớp học" : "Mở khung Lớp học: đổi lớp, gọi tên, chia nhóm, thi đua, thước kẻ…"),
             };
-        }
-
-        /// <summary>
-        /// The «Lớp học» row: «Đang dạy · Lớp 6A ⌄» (the class menu), the four activities with big icons, then the five
-        /// instruments. 'on' says which are out (an open card, an instrument on the screen), by id ("timer", "ruler").
-        /// </summary>
-        public static List<ToolButton> ClassRow(string className, Func<string, bool> on)
-        {
-            var row = new List<ToolButton>
-            {
-                new ToolButton
-                {
-                    Id = ClassPick, Icon = "picker", Label = "Đang dạy · " + (string.IsNullOrWhiteSpace(className) ? "Chưa có lớp" : ClassLabel(className)),
-                    Inline = true, Split = true, OpensMenu = true, Tip = "Đổi lớp, thêm lớp, sửa danh sách tên",
-                },
-                ToolButton.Line(),
-            };
-            row.AddRange(ClassTools.Select(t => new ToolButton { Id = "class:" + t[0], Icon = t[0], Label = t[1], Tip = t[2], Width = 92, Big = true, On = on != null && on(t[0]) }));
-            row.Add(ToolButton.Line());
-            row.AddRange(Instruments.Select(t => new ToolButton { Id = "class:" + t[0], Icon = t[1], Label = t[2], Tip = t[3], Width = 80, On = on != null && on(t[0]) }));
-            return row;
         }
 
         /// <summary>A double-click on the bar's grip: «Mở rộng» when the bar is collapsed, else «Thu gọn».</summary>
@@ -408,7 +380,7 @@ namespace PhanTrang
                 PageLabel = book.PageLabel, OnFirst = book.OnFirst, OnLast = book.OnLast,
                 BoardKey = WithKey(Settings.BoardKey), ClearKey = WithKey(Settings.ClearKey),
                 Zoomable = true, Zoom = book.Zoomable ? zoom.Zoom : 1, Frozen = book.Frozen != null,
-                ClassName = ClassOnBar(), TimerLeft = TimerLeft,
+                ClassName = ClassOnBar(), TimerLeft = TimerLeft, PanelOpen = Settings.ClassPanelOpen,
             };
         }
 
@@ -459,7 +431,6 @@ namespace PhanTrang
                         new ToolButton { Id = "image:right", Icon = "rotr", Label = "Xoay phải", Width = 80, Off = !chosen },
                         new ToolButton { Id = "image:delete", Icon = "clear", Label = "Xoá ảnh", Width = 76, Off = !chosen },
                     };
-                case "class": return ClassChoices();
             }
             return new List<ToolButton>();
         }
@@ -484,10 +455,12 @@ namespace PhanTrang
             if (countKey != null) Usage.Count(countKey);
             string pressKey = BarLayout.PressKey(id, toolbar.OpenChoices);
             if (pressKey != null) Usage.Count(pressKey);
-            string keepRow = BarLayout.RowToKeep(id);   // the toolbar closes its row on any choice; some presses keep it (YC-028)
-            if (keepRow != null && toolbar.OpenChoices != keepRow) toolbar.ToggleChoices(keepRow);
-            if (id == "more:" + BarLayout.ClassPick) { ShowClassPicker(); return; }   // «Đang dạy · Lớp 6A ⌄»: the class menu, the «Lớp học» row stays
-            if (id == "more:class" && toolbar.OpenChoices != "class") Usage.Count("bar.class");   // the «Lớp học» row opens
+            if (id == "more:" + PanelLayout.Chip || id == PanelLayout.Chip)   // «Lớp 6C ⌄»: opens or folds the «Lớp học» panel (YC-031)
+            {
+                toolbar.CloseChoices();
+                SetPanelOpen(PanelLayout.OpenAfter(Settings.ClassPanelOpen, id));
+                return;
+            }
             int colon = id.IndexOf(':');
             string kind = colon < 0 ? id : id.Substring(0, colon), arg = colon < 0 ? "" : id.Substring(colon + 1);
             if (kind == "more") { toolbar.ToggleChoices(arg); return; }

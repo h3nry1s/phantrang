@@ -257,6 +257,8 @@ namespace PhanTrang
             if (shot != null) After(500, () => MenuPicture(shot));
             string barShot = Value(args, "--bar-shot");
             if (barShot != null) After(600, () => BarPicture(barShot, Value(args, "--popup"), Value(args, "--scale")));
+            string panelShot = Value(args, "--panel-shot");
+            if (panelShot != null) After(600, () => PanelPicture(panelShot, args.Contains("--folded"), Value(args, "--scale")));
             var guideArg = args.FirstOrDefault(a => a.StartsWith("--guide"));
             if (guideArg != null) After(300, () => ShowGuide(guideArg.Contains("=") ? guideArg.Substring(8) : null));
             if (args.Contains("--demo")) After(500, () => Demo(args.Contains("--demo-board")));
@@ -291,6 +293,19 @@ namespace PhanTrang
             if (scale == null || !double.TryParse(scale, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out k) || k < 0.5 || k > 4) k = 1;
             var bar = new Toolbar { MainButtons = MainButtons, ChoiceButtons = ChoiceButtons };
             using (var bmp = bar.Picture(k, open)) bmp.Save(path, ImageFormat.Png);
+        }
+
+        /// <summary>
+        /// Self-test: the «Lớp học» panel (open; folded into its tab with --folded) drawn straight into a PNG at --scale=,
+        /// on board green, by a second panel that never shows; the classes are this profile's.
+        /// </summary>
+        void PanelPicture(string path, bool folded, string scale)
+        {
+            double k;
+            if (scale == null || !double.TryParse(scale, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out k) || k < 0.5 || k > 4) k = 1;
+            var state = PanelNow();
+            state.Open = !folded;
+            using (var bmp = new ClassPanel().Picture(k, state)) bmp.Save(path, ImageFormat.Png);
         }
 
         /// <summary>Self-test: a picture placed on a white board, chosen and turned a little.</summary>

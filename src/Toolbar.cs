@@ -36,8 +36,6 @@ namespace PhanTrang
         public bool Accent;
         /// <summary>A small pill in its top right corner ("04:59", the countdown), or null.</summary>
         public string Badge;
-        /// <summary>A bigger icon (the class activities).</summary>
-        public bool Big;
 
         public static ToolButton Line() { return new ToolButton { Divider = true }; }
     }
@@ -286,6 +284,9 @@ namespace PhanTrang
         /// <summary>The highest point of the toolbar on screen, for placing a window just above it.</summary>
         public int ScreenTop { get { return buf == null ? work.Bottom : Top + (openChoices != null ? choices.Tray.Top : main.Tray.Top); } }
         public int ScreenBottom { get { return buf == null ? work.Bottom : Top + main.Tray.Bottom; } }
+
+        /// <summary>The bar itself on the screen, shown or not (empty before it is laid out): the «Lớp học» panel keeps clear of it.</summary>
+        public Rectangle ScreenTray { get { return buf == null ? Rectangle.Empty : new Rectangle(Left + main.Tray.X, Top + main.Tray.Y, main.Tray.Width, main.Tray.Height); } }
 
         /// <summary>Whether the mouse is close enough that a hidden toolbar should come back.</summary>
         public bool Near(int x, int y)
@@ -685,7 +686,7 @@ namespace PhanTrang
         {
             if (b.Inline) return Scale(22, k);
             bool swatch = (b.Icon ?? "").StartsWith("swatch:");
-            return 2 * (int)Math.Round((b.IconOnly ? 12 : swatch || b.Big ? 15 : 13) * k);
+            return 2 * (int)Math.Round((b.IconOnly ? 12 : swatch ? 15 : 13) * k);
         }
 
         /// <summary>The ⌄ mark's half width: 12 px wide and 6 px high at 100 %.</summary>
