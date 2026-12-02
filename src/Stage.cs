@@ -1046,6 +1046,7 @@ namespace PhanTrang
         int typingRows;                    // the ô li size asked for with the line being typed (0: none)
         float placedBaseline = float.NaN;  // the bold line the caret was put on …
         PointF placedCaret;                // … while the caret is still this point
+        PointF typingAnchor;               // the line's place before its first letter is lined up (YC-056): the caret
 
         /// <summary>Typing follows the lines of the page: the board is «Vở ô li» and «Kẻ dòng khi gõ chữ» is on.</summary>
         public bool OliTyping { get { return TypeLines && Book.OnBoard && Board == "oli"; } }
@@ -1056,25 +1057,36 @@ namespace PhanTrang
         /// <summary>How far Enter moves on «Vở ô li»: four times the small letters (a whole number of big squares).</summary>
         public float OliLineStep(int rows) { return 4 * Math.Max(1, rows) * Paper.OliCell(RefH); }
 
-        /// <summary>The first bold line at or below y with room above it for capitals and tall letters (2.5 × the small letters).</summary>
+        /// <summary>The bold line nearest to y (YC-056; on the line: that line), moved down while there is no room above it for capitals and tall letters (2.5 × the small letters).</summary>
         public float OliBaseline(float y, int rows)
         {
             float square = Paper.OliSquare(RefH), first = Paper.OliFirstBold(RefH), need = 2.5f * Math.Max(1, rows) * Paper.OliCell(RefH);
-            int n = (int)Math.Max(0, Math.Ceiling((y - first) / square - 1e-3));
+            int n = (int)Math.Max(0, Math.Floor((y - first) / square + 0.5));
             while (first + n * square - need < -0.01f) n++;
             return first + n * square;
         }
 
-        /// <summary>The bold line down the page at or left of x, never left of the first one (by the red margin).</summary>
+        /// <summary>The bold line down the page nearest to x (YC-056), never left of the first one (by the red margin).</summary>
         public float OliColumn(float x)
         {
             float square = Paper.OliSquare(RefH), first = Paper.OliFirstColumn(RefH);
-            return x <= first ? first : first + (float)Math.Floor((x - first) / square + 1e-3) * square;
+            return x <= first ? first : first + (float)Math.Floor((x - first) / square + 0.5) * square;
         }
 
         /// <summary>
-        /// Where a click at 'at' puts the next line (its top left). On «Vở ô li»: on the bold line below the click, at the
-        /// bold line down the page left of it. Otherwise as before: the ruled line under the click (or just above it, lines off).
+        /// How far a line on «Vở ô li» is moved from its place so that the ink of its first letter starts right on the bold line
+        /// down the page (YC-056): letters have a little room on their left (B: 0.04–0.08 em), joined ones a lead-in stroke
+        /// reaching left of it (Playwrite VN b, h, l: −0.1 em). A line starting with a space keeps its place.
+        /// </summary>
+        public static float OliInkShift(string text, string fontId, float px)
+        {
+            float left = TextRuns.InkLeft(text, fontId, px);
+            return float.IsNaN(left) ? 0 : -left;
+        }
+
+        /// <summary>
+        /// Where a click at 'at' puts the next line (its top left). On «Vở ô li»: on the bold line nearest the click, at the
+        /// bold line down the page nearest it. Otherwise as before: the ruled line under the click (or just above it, lines off).
         /// </summary>
         public PointF SnapCaret(PointF at, string fontId, float px, int oliRows)
         {
@@ -1105,12 +1117,14 @@ namespace PhanTrang
                 px = OliPx(fontId, oliRows);
                 // the line it was put on (another font or size keeps it), else the line under the caret's letters
                 float wanted = !float.IsNaN(placedBaseline) && at == placedCaret ? placedBaseline : at.Y + TextRuns.Baseline(fontId, px);
-                float baseLine = OliBaseline(wanted - 0.5f, oliRows);
-                at = new PointF(OliColumn(at.X + 0.5f), baseLine - TextRuns.Baseline(fontId, px));
+                float baseLine = OliBaseline(wanted, oliRows);
+                at = new PointF(OliColumn(at.X), baseLine - TextRuns.Baseline(fontId, px));
                 Caret = at;
                 placedBaseline = baseLine;
                 placedCaret = at;
             }
+            typingAnchor = at;
+            if (oli) at = new PointF(at.X + OliInkShift(text, fontId, px), at.Y);   // the first letter's ink on the bold line down the page
             typing.Text = text ?? "";
             typing.FontId = fontId;
             typing.Px = px;
@@ -1197,8 +1211,9 @@ namespace PhanTrang
                 Current.Add(line);
                 Touch(line.Bounds);
             }
-            Caret = new PointF(t.Pos.X, t.Pos.Y + t.LineStep);
-            if (!float.IsNaN(placedBaseline) && t.Pos == placedCaret) { placedBaseline += t.LineStep; placedCaret = Caret; }
+            var anchor = typingAnchor;   // the line's place before its first letter was lined up (YC-056)
+            Caret = new PointF(anchor.X, anchor.Y + t.LineStep);
+            if (!float.IsNaN(placedBaseline) && anchor == placedCaret) { placedBaseline += t.LineStep; placedCaret = Caret; }
             ShowTyping("", t.FontId, t.Px, typingRows);
         }
 
@@ -1209,9 +1224,10 @@ namespace PhanTrang
             if (last == null) return;
             Current.Remove(new Mark[] { last });
             Touch(last.Bounds);
-            Caret = last.Pos;
-            placedCaret = last.Pos;
-            placedBaseline = last.Pos.Y + last.Baseline;   // its line, whatever font the next one is in
+            var at = last.OwnLineStep > 0 ? new PointF(last.Pos.X - OliInkShift(last.Text, last.FontId, last.Px), last.Pos.Y) : last.Pos;   // ô li: before its first letter was lined up
+            Caret = at;
+            placedCaret = at;
+            placedBaseline = at.Y + last.Baseline;   // its line, whatever font the next one is in
             if (typing != null) ShowTyping(typing.Text, typing.FontId, typing.Px, typingRows);
         }
 

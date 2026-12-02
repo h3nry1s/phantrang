@@ -424,6 +424,20 @@ namespace PhanTrang
         /// <summary>How far below the top of a line the letters of this font stand (GDI+ puts the baseline one cell ascent down).</summary>
         public static float Baseline(string fontId, float px) { var f = Fonts.Family(fontId); return Ascent(f, Fonts.StyleFor(f), px); }
 
+        /// <summary>
+        /// Where the ink of the first letter of 'text' starts, from where the line starts (Build's pos.X); can be negative
+        /// (a lead-in stroke). NaN when the line is empty or starts with a space (YC-056).
+        /// </summary>
+        public static float InkLeft(string text, string fontId, float px)
+        {
+            if (string.IsNullOrEmpty(text) || char.IsWhiteSpace(text[0])) return float.NaN;
+            int n = char.IsHighSurrogate(text[0]) && text.Length > 1 ? 2 : 1;
+            while (n < text.Length && text[n] >= 0x300 && text[n] <= 0x36F) n++;   // with its accents
+            float w;
+            using (var p = Build(text.Substring(0, n), fontId, px, PointF.Empty, out w))
+                return p.PointCount > 0 ? p.GetBounds().Left : float.NaN;
+        }
+
         /// <summary>-1 = main font, otherwise index into Fonts.Fallbacks.</summary>
         static int Pick(FontFamily main, char c, int prev)
         {
