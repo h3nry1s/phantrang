@@ -4401,6 +4401,7 @@ static class T
             Check(text.Contains("Cài đặt › Nâng cao › Nhiều màn hình") && text.Contains("Chuột trên thanh của laptop"), "chỉ chỗ đổi và Chuột ở laptop");
             Check(!text.Contains("Màn hình không có thanh dùng chuột bình thường") && !text.Contains("Hai màn hình"), "bỏ chữ cũ");
         });
+        PanFast();
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
@@ -4788,7 +4789,12 @@ static class T
                 using (var g = Graphics.FromImage(shot)) { g.Clear(Color.SteelBlue); g.FillEllipse(Brushes.Orange, 100, 50, 260, 180); }
                 s.Freeze(shot); alike(s, live, "đứng hình 100%");
                 stroke(s, new PointF(50, 60), 7, false); alike(s, live, "vẽ lên ảnh đứng");
-                s.View.ZoomAt(new PointF(240, 150), 2f); alike(s, live, "phóng 2×");
+                // YC-048: right after a zoom the frozen screen is enlarged quickly, then properly once the view rests
+                s.View.ZoomAt(new PointF(240, 150), 2f); live.Step();
+                Check(s.InkRough, "vừa phóng: ảnh nhanh (chưa làm mịn)");
+                System.Threading.Thread.Sleep((int)(s.SharpenAfter * 1000) + 30);
+                alike(s, live, "phóng 2×, đã dừng");
+                Check(!s.InkRough, "dừng: đã làm mịn");
                 stroke(s, s.ToPage(new PointF(300, 100)), 8, false); alike(s, live, "vẽ khi phóng");
                 s.Unfreeze(); alike(s, live, "thoát: nét về màn hình thật");
             }
@@ -4887,6 +4893,181 @@ static class T
             Console.WriteLine("         rê phấn: trang trống " + empty.ToString("0.00") + " ms, 2000 nét " + full.ToString("0.00") + " ms");
             Check(full <= Math.Max(3 * empty, empty + 2), "2000 nét " + full.ToString("0.00") + " ms, trang trống " + empty.ToString("0.00") + " ms");
         });
+    }
+
+    static void PanFast()
+    {
+        Console.WriteLine("\nPhóng/kéo mượt (YC-048)");
+
+        Action<Stage, LiveCanvas, string> alike = (s, live, what) =>
+        {
+            live.Step();
+            using (var want = Reference(s, Clock.Now))
+            {
+                var d = Unlike(want, live.Bmp);
+                // the frozen screen, enlarged smoothly, is moved by whole pixels instead of enlarged again: GDI+ rounds
+                // its smoothing a little differently where the picture starts, by ≤ 2 of 255 on a few pixels (the ticket allows 0.5 %)
+                if (d != null && s.Book.Frozen != null)
+                {
+                    int[] a = Pixels(want), b = Pixels(live.Bmp);
+                    int n = 0, worst = 0;
+                    for (int i = 0; i < a.Length; i++)
+                        if (a[i] != b[i]) { n++; for (int k = 0; k < 32; k += 8) worst = Math.Max(worst, Math.Abs(((a[i] >> k) & 255) - ((b[i] >> k) & 255))); }
+                    if (n * 200L <= a.Length && worst <= 2) d = null;
+                }
+                if (d != null) throw new Exception(what + ": " + d);
+            }
+        };
+        Func<int, int, Bitmap> shot = (w, h) =>
+        {
+            var b = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.Clear(Color.SteelBlue);
+                using (var grad = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, w, h), Color.White, Color.DarkOrange, 30f)) g.FillEllipse(grad, w / 6, h / 6, w * 2 / 3, h * 2 / 3);
+                for (int i = 0; i < 12; i++) g.FillRectangle(i % 2 == 0 ? Brushes.Black : Brushes.Gold, 10 + i * w / 13, h / 9 + (i % 3) * 7, w / 30, h / 40 + i);
+            }
+            return b;
+        };
+        var moves = new[] { new PointF(-3, 0), new PointF(4, 0), new PointF(0, -5), new PointF(0, 6), new PointF(-7, 3), new PointF(9, -4), new PointF(-60, 0), new PointF(0, 45) };
+
+        foreach (var board in new[] { null, "green", "oli", "grid" })
+        {
+            string where = board == null ? "màn đứng hình" : "bảng " + board;
+            Run("YC-048 " + where + " phóng 2×: kéo từng điểm ảnh (ngang, dọc, chéo, xa) — từng khung y hệt vẽ lại từ đầu", () =>
+            {
+                var s = Canvas(480, 300, board);
+                if (board == null) s.Freeze(shot(480, 300));
+                Scatter(s, 30, 31);
+                s.View.ZoomAt(new PointF(230, 140), 2f);
+                using (var live = new LiveCanvas(s))
+                {
+                    if (board == null) { System.Threading.Thread.Sleep((int)(s.SharpenAfter * 1000) + 30); live.Step(); }
+                    alike(s, live, "phóng 2×");
+                    long bytes = s.InkBytes;
+                    foreach (var d in moves)
+                    {
+                        s.View.PanBy(d.X, d.Y);
+                        alike(s, live, "kéo " + d);
+                        Check(!s.InkRough, "kéo trọn điểm ảnh: không cần vẽ lại khi dừng");
+                    }
+                    // a jump of more than half the screen draws it all again: the frozen screen quickly, properly at rest
+                    Action<string> far = what =>
+                    {
+                        live.Step();
+                        if (board != null) Check(!s.InkRough, what + ": bảng vẽ đúng ngay");
+                        if (s.InkRough) System.Threading.Thread.Sleep((int)(s.SharpenAfter * 1000) + 30);
+                        alike(s, live, what);
+                    };
+                    s.View.PanBy(-1e5f, -1e5f); far("kéo tới góc");
+                    s.View.PanBy(1e5f, 1e5f); far("kéo về góc kia");
+                    Eq(bytes, s.InkBytes, "vẫn một ảnh đệm");
+                }
+            });
+        }
+
+        Run("YC-048 kéo không trọn điểm ảnh (lăn chuột, chạm): ảnh nhanh khi đang kéo, dừng thì y hệt vẽ lại từ đầu", () =>
+        {
+            foreach (var board in new[] { null, "green" })
+            {
+                var s = Canvas(480, 300, board);
+                if (board == null) s.Freeze(shot(480, 300));
+                Scatter(s, 25, 32);
+                s.View.ZoomAt(new PointF(200, 150), 2.5f);
+                using (var live = new LiveCanvas(s))
+                {
+                    System.Threading.Thread.Sleep((int)(s.SharpenAfter * 1000) + 30);
+                    alike(s, live, "phóng 2,5×");
+                    s.View.PanBy(-10.4f, 7.3f); live.Step();
+                    Check(s.InkRough, "đang kéo nửa điểm ảnh: ảnh nhanh");
+                    s.View.PanBy(-3.3f, 0); live.Step();
+                    System.Threading.Thread.Sleep((int)(s.SharpenAfter * 1000) + 30);
+                    alike(s, live, (board ?? "đứng hình") + ": dừng");
+                    Check(!s.InkRough, "dừng: đã vẽ lại đúng");
+                }
+            }
+        });
+
+        Run("YC-048 kéo chỉ vẽ dải mới lộ ra: nét xa mép không vẽ lại; bảng phóng thì đúng lúc", () =>
+        {
+            var s = Canvas(640, 360, "green");
+            var counted = new List<CountedPen>();
+            for (int i = 0; i < 30; i++)
+            {
+                var m = new CountedPen { Color = Color.White, Width = 5, Start = 0, Done = 0 };
+                m.Add(new PointF(20 + (i % 6) * 100, 30 + (i / 6) * 65)); m.Add(new PointF(70 + (i % 6) * 100, 50 + (i / 6) * 65));
+                s.Current.Add(m);
+                counted.Add(m);
+            }
+            s.View.ZoomAt(new PointF(320, 180), 2f);
+            using (var live = new LiveCanvas(s))
+            {
+                Check(!s.InkRough, "bảng: phóng xong là đúng ngay");
+                foreach (var m in counted) m.Draws = 0;
+                for (int i = 0; i < 10; i++) { s.View.PanBy(-4, 0); live.Step(); }
+                var seen = s.View.ToPage(new RectangleF(0, 0, 640, 360));
+                Check(counted.Where(m => m.Bounds.Right < seen.Right - 30).All(m => m.Draws == 0), "nét không chạm dải mới: không vẽ lại (" + counted.Sum(m => m.Draws) + " lần)");
+                using (var want = Reference(s, Clock.Now)) { var d = Unlike(want, live.Bmp); if (d != null) throw new Exception(d); }
+            }
+        });
+
+        Run("YC-048 phóng (đổi tỉ lệ) màn đứng hình: khung nhanh, dừng 150 ms thì làm mịn một lần; vẽ khi đang nhanh vẫn đúng", () =>
+        {
+            var s = Canvas(480, 300, null);
+            s.Freeze(shot(480, 300));
+            Scatter(s, 20, 33);
+            using (var live = new LiveCanvas(s))
+            {
+                s.View.ZoomAt(new PointF(100, 80), 1.5f); live.Step();
+                Check(s.InkRough, "vừa phóng: nhanh");
+                s.View.ZoomAt(new PointF(100, 80), 1.5f); live.Step();
+                s.View.PanBy(-12, 5); live.Step();
+                var rnd = new Random(4);
+                var at = s.ToPage(new PointF(200, 200));
+                s.BeginStroke(at, false);
+                for (int k = 1; k <= 10; k++) s.ExtendStroke(new PointF(at.X + k * 5, at.Y + (float)(rnd.NextDouble() - 0.5) * 20));
+                s.EndAll();
+                live.Step();
+                var r = live.Step();
+                Check(s.InkRough, "chưa dừng đủ lâu: chưa làm mịn");
+                System.Threading.Thread.Sleep((int)(s.SharpenAfter * 1000) + 30);
+                r = live.Step();
+                Eq(new Rectangle(0, 0, 480, 300), r, "dừng: một khung vẽ lại cả màn");
+                Check(!s.InkRough, "đã làm mịn");
+                using (var want = Reference(s, Clock.Now)) { var d = Unlike(want, live.Bmp); if (d != null) throw new Exception(d); }
+                Eq(Rectangle.Empty, live.Step(), "rồi thôi, không vẽ lại nữa");
+            }
+        });
+
+        Run("YC-048 đo: khung kéo màn đứng hình 2× (1080p, 200 nét) ≤ 1/4 khung vẽ lại cả ảnh; không cấp phát > 1 MB mỗi khung", () =>
+        {
+            var s = Canvas(1920, 1080, null);
+            s.Look.Hidden = false;
+            s.Freeze(shot(1920, 1080));
+            Scatter(s, 200, 34);
+            s.View.ZoomAt(new PointF(960, 540), 2f);
+            using (var live = new LiveCanvas(s))
+            using (var g = Graphics.FromImage(live.Bmp))
+            {
+                System.Threading.Thread.Sleep((int)(s.SharpenAfter * 1000) + 30);
+                live.Step();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                s.SharpenAfter = 0;   // each zoom step drawn properly at once: what every pan frame cost before YC-048
+                for (int i = 0; i < 4; i++) { s.View.ZoomAt(new PointF(960, 540), i % 2 == 0 ? 1.01f : 1 / 1.01f); live.Step(); }
+                double whole = sw.Elapsed.TotalMilliseconds / 4;
+                s.SharpenAfter = 0.15;
+                AppDomain.MonitoringIsEnabled = true;
+                long a0 = AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize;
+                sw.Restart();
+                for (int i = 0; i < 30; i++) { s.View.PanBy(i % 2 == 0 ? -4 : 4, i % 3 == 0 ? 3 : 0); var r = s.Frame(900, 500, 0.01, Clock.Now); if (!r.IsEmpty) s.Paint(g, r); }
+                double pan = sw.Elapsed.TotalMilliseconds / 30;
+                long perFrame = (AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize - a0) / 30;
+                Console.WriteLine("         đứng hình 2×: kéo " + pan.ToString("0.00") + " ms/khung, vẽ lại cả ảnh " + whole.ToString("0.00") + " ms, cấp phát " + (perFrame / 1024) + " KB/khung");
+                Check(pan * 4 <= whole, "kéo " + pan.ToString("0.00") + " ms, cả ảnh " + whole.ToString("0.00") + " ms");
+                Check(perFrame < 1 << 20, "cấp phát " + perFrame + " byte mỗi khung");
+            }
+        });
+
     }
 }
 

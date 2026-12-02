@@ -631,9 +631,25 @@ namespace PhanTrang
         string inkKey;
         Bitmap inkGround;
         Sheet inkSheet;
+        /// <summary>The view the ink picture is drawn through (zoom 1, no pan when the sheet is not zoomed).</summary>
+        float inkZoom = 1, inkPanX, inkPanY;
+        /// <summary>
+        /// The ink picture was drawn quickly while the view was moving (the frozen screen enlarged without smoothing,
+        /// or a move by a part of a pixel rounded to whole ones); it is drawn properly once the view rests for
+        /// <see cref="SharpenAfter"/>.
+        /// </summary>
+        bool inkRough;
+        double viewMovedAt = double.NegativeInfinity;
+        bool viewMoving;
+
+        /// <summary>Seconds the zoom or pan must rest before a quickly drawn picture is drawn properly again.</summary>
+        public double SharpenAfter = 0.15;
 
         /// <summary>Bytes held by the ink picture now (for the self-tests and the memory notes).</summary>
         public long InkBytes { get { return ink == null ? 0 : 4L * ink.Width * ink.Height; } }
+
+        /// <summary>True while the ink picture is the quick one drawn during a zoom or pan (it is drawn properly at rest).</summary>
+        public bool InkRough { get { return ink != null && inkRough; } }
 
         /// <summary>Gives the ink picture's memory back (the layer is hidden); it is drawn again when it is next needed.</summary>
         public void ReleaseInk()
@@ -642,6 +658,7 @@ namespace PhanTrang
             ink = null;
             kept.Clear();
             inkKey = null; inkGround = null; inkSheet = null;
+            inkRough = false;
         }
 
         /// <summary>A mark that will look the same in every frame from now on (until it is changed, moved or removed).</summary>
@@ -662,10 +679,14 @@ namespace PhanTrang
             Bitmap still = Book.OnBoard ? null : frozen != null ? frozen.Backdrop : backdrop;
             if (settled == 0 && still == null && !Book.OnBoard) { ReleaseInk(); return 0; }
 
+            // a pan alone is not in the key: the picture is moved instead (Scroll)
             string key = W + "|" + H + "|" + (Book.OnBoard ? Board + "|" + RefH.ToString("R") : "-")
-                + (Viewed ? "|" + View.Zoom.ToString("R") + "|" + View.PanX.ToString("R") + "|" + View.PanY.ToString("R") : "");
+                + (Viewed ? "|" + View.Zoom.ToString("R") : "");
             var canvas = new Rectangle(0, 0, W, H);
-            bool whole = ink == null || ink.Width != W || ink.Height != H || key != inkKey || !ReferenceEquals(still, inkGround) || !ReferenceEquals(Current, inkSheet);
+            bool whole = ink == null || ink.Width != W || ink.Height != H || key != inkKey || !ReferenceEquals(still, inkGround) || !ReferenceEquals(Current, inkSheet)
+                || (inkRough && !viewMoving);   // at rest again: the quick picture is drawn properly
+            float panX = Viewed ? View.PanX : 0, panY = Viewed ? View.PanY : 0;
+            if (!whole && (panX != inkPanX || panY != inkPanY)) whole = !Scroll(panX - inkPanX, panY - inkPanY, still, now);
             var damage = Rectangle.Empty;
             int same = 0;
             if (!whole)
@@ -686,13 +707,13 @@ namespace PhanTrang
                     {
                         var m = marks[i];
                         int j;
-                        if (!old.TryGetValue(m, out j)) { spot.Add(ToScreen(m.Bounds)); continue; }
+                        if (!old.TryGetValue(m, out j)) { spot.Add(InkScreen(m.Bounds)); continue; }
                         if (j < last) { whole = true; break; }   // marks changed order
                         last = j;
                         old.Remove(m);
-                        if (!kept[j].Same(m)) { spot.Add(ToScreen(kept[j].Bounds)); spot.Add(ToScreen(m.Bounds)); }
+                        if (!kept[j].Same(m)) { spot.Add(InkScreen(kept[j].Bounds)); spot.Add(InkScreen(m.Bounds)); }
                     }
-                    foreach (var j in old.Values) spot.Add(ToScreen(kept[j].Bounds));
+                    foreach (var j in old.Values) spot.Add(InkScreen(kept[j].Bounds));
                     damage = spot.Take();
                     if (!damage.IsEmpty) damage.Inflate(2, 2);
                     damage = Rectangle.Intersect(damage, canvas);
@@ -708,6 +729,10 @@ namespace PhanTrang
                 }
                 damage = canvas;
                 same = 0;
+                inkZoom = Viewed ? View.Zoom : 1; inkPanX = panX; inkPanY = panY;
+                // enlarging the whole frozen screen smoothly takes long (4K: ~0.25 s): while the zoom moves it is
+                // enlarged without smoothing, and smoothly once it rests
+                inkRough = viewMoving && Book.Frozen != null && Viewed;
             }
             bool onTop = !whole && same == kept.Count;   // nothing under the top changed
             if (!damage.IsEmpty)
@@ -715,7 +740,7 @@ namespace PhanTrang
                 {
                     g.SetClip(damage);
                     g.Clear(Color.Transparent);
-                    PaintGround(g, still);
+                    PaintGround(g, still, whole && inkRough);
                     DrawMarks(g, marks, 0, settled, damage, now);
                 }
             else if (onTop && kept.Count < settled)
@@ -726,28 +751,90 @@ namespace PhanTrang
             return settled;
         }
 
+        /// <summary>A page rectangle on the ink picture (drawn through its own view, which may lag the real one by part of a pixel while it moves).</summary>
+        RectangleF InkScreen(RectangleF page)
+        {
+            return new RectangleF(page.X * inkZoom + inkPanX, page.Y * inkZoom + inkPanY, page.Width * inkZoom, page.Height * inkZoom);
+        }
+
+        bool InkViewed { get { return inkZoom != 1 || inkPanX != 0 || inkPanY != 0; } }
+
+        /// <summary>
+        /// The view moved by (dx, dy) pixels at the same zoom: the ink picture is moved by as many whole pixels, and only
+        /// the strips that come into view are drawn (ground, then the marks it holds). A move by a part of a pixel is
+        /// rounded, and the picture drawn properly when the view rests. False when the move is too far to be worth it.
+        /// </summary>
+        bool Scroll(float dx, float dy, Bitmap still, double now)
+        {
+            int sx = (int)Math.Round(dx), sy = (int)Math.Round(dy);
+            if ((long)Math.Abs(sx) * H + (long)Math.Abs(sy) * W > (long)W * H / 2) return false;
+            if (sx != 0 || sy != 0) Shift(ink, sx, sy);
+            inkPanX += sx; inkPanY += sy;
+            if (inkPanX != (Viewed ? View.PanX : 0) || inkPanY != (Viewed ? View.PanY : 0)) inkRough = true;
+            var strips = new List<Rectangle>(2);
+            if (sx > 0) strips.Add(new Rectangle(0, 0, sx, H));
+            if (sx < 0) strips.Add(new Rectangle(W + sx, 0, -sx, H));
+            if (sy > 0) strips.Add(new Rectangle(0, 0, W, sy));
+            if (sy < 0) strips.Add(new Rectangle(0, H + sy, W, -sy));
+            if (strips.Count == 0) return true;
+            var held = new List<Mark>(kept.Count);
+            foreach (var k in kept) held.Add(k.Mark);   // what the picture holds (anything changed since is redrawn after)
+            foreach (var r in strips)
+                using (var g = Graphics.FromImage(ink))   // fresh for each strip, like the one PaintGround expects
+                {
+                    g.SetClip(r);
+                    g.Clear(Color.Transparent);
+                    PaintGround(g, still, false);
+                    DrawMarks(g, held, 0, held.Count, r, now);
+                }
+            return true;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")]
+        static extern void MoveMemory(IntPtr dest, IntPtr src, UIntPtr count);
+
+        /// <summary>Moves the pixels of 'b' by (sx, sy) in place; what comes into view keeps old pixels (drawn over by the caller).</summary>
+        static void Shift(Bitmap b, int sx, int sy)
+        {
+            int w = b.Width, h = b.Height;
+            if (Math.Abs(sx) >= w || Math.Abs(sy) >= h) return;
+            var data = b.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            try
+            {
+                long stride = data.Stride, scan = data.Scan0.ToInt64();
+                var bytes = new UIntPtr((uint)((w - Math.Abs(sx)) * 4));
+                int from = Math.Max(0, -sx) * 4, to = Math.Max(0, sx) * 4;
+                // rows are moved from the side they move away from, so none is overwritten before it is moved
+                if (sy > 0) for (int y = h - 1; y >= sy; y--) MoveMemory(new IntPtr(scan + y * stride + to), new IntPtr(scan + (y - sy) * stride + from), bytes);
+                else for (int y = 0; y < h + sy; y++) MoveMemory(new IntPtr(scan + y * stride + to), new IntPtr(scan + (y - sy) * stride + from), bytes);
+            }
+            finally { b.UnlockBits(data); }
+        }
+
         /// <summary>
         /// The ground under the marks, the same pixels as before the ink picture: the board paper (zoomed: the part in
         /// view, rulings still thin), the frozen screen (zoomed: the part in view, enlarged), or the given backdrop.
+        /// All through the ink picture's view. rough: the frozen screen is enlarged without smoothing (fast).
         /// 'g' is fresh: only its clip is set.
         /// </summary>
-        void PaintGround(Graphics g, Bitmap still)
+        void PaintGround(Graphics g, Bitmap still, bool rough)
         {
             var canvas = new Rectangle(0, 0, W, H);
+            bool viewed = InkViewed;
             if (Book.OnBoard)
             {
-                Paper.Paint(g, Board, canvas, RefH, PageZoom, Viewed ? new PointF(View.PanX, View.PanY) : PointF.Empty);
+                Paper.Paint(g, Board, canvas, RefH, inkZoom, viewed ? new PointF(inkPanX, inkPanY) : PointF.Empty);
                 return;
             }
             if (still == null) return;
             g.CompositingMode = CompositingMode.SourceCopy;
-            if (Book.Frozen != null && Viewed)
+            if (Book.Frozen != null && viewed)
             {
-                var seen = View.ToPage(new RectangleF(0, 0, W, H));
+                var seen = new RectangleF(-inkPanX / inkZoom, -inkPanY / inkZoom, W / inkZoom, H / inkZoom);
                 using (var ia = new System.Drawing.Imaging.ImageAttributes())
                 {
                     ia.SetWrapMode(WrapMode.TileFlipXY);   // the edges are not blended with transparency
-                    g.InterpolationMode = InterpolationMode.Bilinear;
+                    g.InterpolationMode = rough ? InterpolationMode.NearestNeighbor : InterpolationMode.Bilinear;
                     g.PixelOffsetMode = PixelOffsetMode.Half;
                     g.DrawImage(still, canvas, seen.X, seen.Y, seen.Width, seen.Height, GraphicsUnit.Pixel, ia);
                 }
@@ -761,7 +848,7 @@ namespace PhanTrang
             g.CompositingMode = CompositingMode.SourceOver;
         }
 
-        /// <summary>Draws marks[from .. to) that reach into 'area' (canvas pixels), through the view.</summary>
+        /// <summary>Draws marks[from .. to) that reach into 'area' (canvas pixels), through the ink picture's view.</summary>
         void DrawMarks(Graphics g, List<Mark> marks, int from, int to, Rectangle area, double now)
         {
             g.CompositingMode = CompositingMode.SourceOver;
@@ -770,11 +857,11 @@ namespace PhanTrang
             g.InterpolationMode = InterpolationMode.Bilinear;
             var saved = g.Save();
             RectangleF seen = area;
-            if (Viewed)
+            if (InkViewed)
             {
-                seen = View.ToPage(area);
-                g.TranslateTransform(View.PanX, View.PanY);
-                g.ScaleTransform(View.Zoom, View.Zoom);
+                seen = new RectangleF((area.X - inkPanX) / inkZoom, (area.Y - inkPanY) / inkZoom, area.Width / inkZoom, area.Height / inkZoom);
+                g.TranslateTransform(inkPanX, inkPanY);
+                g.ScaleTransform(inkZoom, inkZoom);
             }
             for (int i = from; i < to; i++) if (marks[i].Bounds.IntersectsWith(seen)) marks[i].Draw(g, now);
             g.Restore(saved);
@@ -1045,7 +1132,9 @@ namespace PhanTrang
             if (W <= 1 || H <= 1) return Rectangle.Empty;
             pointer = new PointF((float)x, (float)y);
             Look.Advance(dt);
-            if (View.Version != seenView) { seenView = View.Version; Invalidate(); }
+            if (View.Version != seenView) { seenView = View.Version; viewMovedAt = now; Invalidate(); }
+            viewMoving = now - viewMovedAt < SharpenAfter;
+            if (inkRough && !viewMoving && ink != null) Invalidate();   // the view rests: draw the quick picture properly
             Age(now);
             Pictures.Follow(ToPage(pointer));
 
