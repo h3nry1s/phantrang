@@ -19,6 +19,13 @@ namespace PhanTrang
         public RectangleF Bounds;
         /// <summary>"Vẽ tạm": disappears by itself and never enters the undo history.</summary>
         public bool Temporary;
+        /// <summary>
+        /// Goes up whenever the mark's shape or place changes (points added, moved, turned, laid out again), so a
+        /// picture already drawn of it (<see cref="Stage"/>'s ink picture) knows it is out of date.
+        /// </summary>
+        public int Version;
+        /// <summary>Anything else the mark is drawn from that can be swapped (a picture's bitmap).</summary>
+        public virtual object Content { get { return null; } }
 
         public bool Finished { get { return Done >= 0; } }
 
@@ -112,6 +119,7 @@ namespace PhanTrang
             if (Pts.Count == 0) { minX = maxX = p.X; minY = maxY = p.Y; }
             else { minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X); minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y); }
             Pts.Add(p);
+            Version++;
             float pad = LineWidth + 6;
             Bounds = RectangleF.FromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad);
             if (shape != null) { shape.Dispose(); shape = null; }
@@ -191,6 +199,7 @@ namespace PhanTrang
         public void SetEnd(PointF p)
         {
             P1 = p;
+            Version++;
             Bounds = Geo.Box(new[] { P0, P1 }, Width + HeadLength + 6);
         }
 
@@ -296,6 +305,7 @@ namespace PhanTrang
         {
             if (outline != null) outline.Dispose();
             outline = TextRuns.Build(Text, FontId, Px, Pos, out advance);
+            Version++;
             float bottom = Pos.Y + LineHeight;
             if (outline.PointCount > 0) bottom = Math.Max(bottom, outline.GetBounds().Bottom);
             float right = Pos.X + Math.Max(advance, Px * 0.6f);
@@ -403,6 +413,7 @@ namespace PhanTrang
         {
             float hw = Size * (Wide ? 1.25f : 0.62f) * 1.45f, hh = Size * (Wide ? 0.5f : 0.62f) * 1.45f;
             Bounds = RectangleF.FromLTRB(Center.X - hw - 8, Center.Y - hh - 8, Center.X + hw + 10, Center.Y + hh + 12);
+            Version++;
         }
 
         public override bool Animating(double now) { return now - Start < PopTime + 0.05; }

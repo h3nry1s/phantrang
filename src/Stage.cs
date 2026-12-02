@@ -558,7 +558,7 @@ namespace PhanTrang
         /// <summary>Puts down whatever is in the teacher's hand before switching sheet.</summary>
         void Settle() { EndAll(); Pictures.Choose(null); StopTyping(); }
 
-        public void SetBoard(string kind) { Settle(); if (Book.Frozen != null) View.Reset(); Book.Show(kind); DropGround(); repaintAll = true; }
+        public void SetBoard(string kind) { Settle(); if (Book.Frozen != null) View.Reset(); Book.Show(kind); repaintAll = true; }
         public void NextPage() { Settle(); Book.Next(); repaintAll = true; }
         public void PrevPage() { Settle(); Book.Prev(); repaintAll = true; }
 
@@ -578,7 +578,6 @@ namespace PhanTrang
             if (!fits) shot.Dispose();
             Book.Freeze(fit);
             View.Reset();
-            DropGround();
             repaintAll = true;
         }
 
@@ -594,7 +593,6 @@ namespace PhanTrang
         {
             if (!Book.Unfreeze()) return false;
             View.Reset();
-            DropGround();
             repaintAll = true;
             return true;
         }
@@ -602,64 +600,184 @@ namespace PhanTrang
         /// <summary>The board pages, with any line in progress finished first (for saving).</summary>
         public IList<Sheet> BoardPages { get { EndAll(); return Book.Pages; } }
 
-        Bitmap paper;
-        string paperKey;
+        // ---- the ink picture ----
 
-        Bitmap PaperBitmap()
+        /// <summary>What the ink picture holds of one mark, to tell later whether the mark has changed since.</summary>
+        struct Kept
         {
-            if (!Book.OnBoard) return null;
-            // zoomed in, only the part on screen is drawn (W x H), again whenever the view changes
-            float z = PageZoom;
-            var pan = Viewed ? new PointF(View.PanX, View.PanY) : PointF.Empty;
-            string key = Board + "|" + W + "|" + H + "|" + RefH + "|" + z.ToString("R") + "|" + pan.X.ToString("R") + "|" + pan.Y.ToString("R");
-            if (paper == null || paperKey != key)
+            public readonly Mark Mark;
+            readonly int version, color;
+            public readonly RectangleF Bounds;
+            readonly float alpha;
+            readonly object content;
+
+            public Kept(Mark m) { Mark = m; version = m.Version; Bounds = m.Bounds; alpha = m.Alpha; color = m.Color.ToArgb(); content = m.Content; }
+
+            public bool Same(Mark m)
             {
-                if (paper != null) paper.Dispose();
-                paper = Paper.Make(Board, W, H, RefH, z, pan);
-                paperKey = key;
+                return ReferenceEquals(Mark, m) && version == m.Version && Bounds == m.Bounds && alpha == m.Alpha && color == m.Color.ToArgb() && ReferenceEquals(content, m.Content);
             }
-            return paper;
         }
 
-        Bitmap still;
-        string stillKey;
+        /// <summary>
+        /// The ink picture (canvas-sized): the ground (board paper, the frozen screen or the given backdrop) with the
+        /// settled marks already drawn on it, so a frame copies the part it repaints and draws on top only what still
+        /// changes (the line being drawn, a stamp popping in, "Vẽ tạm" lines). It holds an unbroken run of marks from the
+        /// bottom of the sheet, so marks overlap exactly as when every one is drawn each time. Null when there is
+        /// nothing to keep (the screen with no ink on it).
+        /// </summary>
+        Bitmap ink;
+        readonly List<Kept> kept = new List<Kept>();
+        string inkKey;
+        Bitmap inkGround;
+        Sheet inkSheet;
 
-        /// <summary>The frozen screen as shown now: the picture itself at 100 % (pixel for pixel), else the part in view, enlarged.</summary>
-        Bitmap FrozenGround()
+        /// <summary>Bytes held by the ink picture now (for the self-tests and the memory notes).</summary>
+        public long InkBytes { get { return ink == null ? 0 : 4L * ink.Width * ink.Height; } }
+
+        /// <summary>Gives the ink picture's memory back (the layer is hidden); it is drawn again when it is next needed.</summary>
+        public void ReleaseInk()
         {
-            var f = Book.Frozen;
-            if (f == null || f.Backdrop == null) return null;
-            if (!Viewed) return f.Backdrop;
-            string key = W + "|" + H + "|" + View.Zoom.ToString("R") + "|" + View.PanX.ToString("R") + "|" + View.PanY.ToString("R");
-            if (still == null || stillKey != key)
+            if (ink != null) ink.Dispose();
+            ink = null;
+            kept.Clear();
+            inkKey = null; inkGround = null; inkSheet = null;
+        }
+
+        /// <summary>A mark that will look the same in every frame from now on (until it is changed, moved or removed).</summary>
+        static bool Settled(Mark m, double now) { return m.Finished && !m.Temporary && m.Alpha == 1 && !m.Animating(now); }
+
+        /// <summary>
+        /// Brings the ink picture up to date and returns how many marks (from the first) it holds. New settled marks on
+        /// top are only added to it; a mark removed, changed or put back has just its area drawn again; another sheet,
+        /// ground, view or size draws it all again.
+        /// </summary>
+        int UpdateInk(Bitmap backdrop, double now)
+        {
+            var marks = Current.Marks;
+            int settled = 0;
+            if (typing == null)   // the ruled lines for typing lie under every mark: then only the ground is kept
+                while (settled < marks.Count && Settled(marks[settled], now)) settled++;
+            var frozen = Book.Frozen;
+            Bitmap still = Book.OnBoard ? null : frozen != null ? frozen.Backdrop : backdrop;
+            if (settled == 0 && still == null && !Book.OnBoard) { ReleaseInk(); return 0; }
+
+            string key = W + "|" + H + "|" + (Book.OnBoard ? Board + "|" + RefH.ToString("R") : "-")
+                + (Viewed ? "|" + View.Zoom.ToString("R") + "|" + View.PanX.ToString("R") + "|" + View.PanY.ToString("R") : "");
+            var canvas = new Rectangle(0, 0, W, H);
+            bool whole = ink == null || ink.Width != W || ink.Height != H || key != inkKey || !ReferenceEquals(still, inkGround) || !ReferenceEquals(Current, inkSheet);
+            var damage = Rectangle.Empty;
+            int same = 0;
+            if (!whole)
             {
-                if (still == null || still.Width != W || still.Height != H)
+                while (same < kept.Count && same < settled && kept[same].Same(marks[same])) same++;
+                if (same < kept.Count)
                 {
-                    if (still != null) still.Dispose();
-                    still = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    // something under the top changed: the areas of the marks gone, changed or new are drawn again
+                    var spot = new DirtyArea();
+                    var old = new Dictionary<Mark, int>();
+                    for (int i = same; i < kept.Count && !whole; i++)
+                    {
+                        if (old.ContainsKey(kept[i].Mark)) whole = true;
+                        else old[kept[i].Mark] = i;
+                    }
+                    int last = -1;
+                    for (int i = same; i < settled && !whole; i++)
+                    {
+                        var m = marks[i];
+                        int j;
+                        if (!old.TryGetValue(m, out j)) { spot.Add(ToScreen(m.Bounds)); continue; }
+                        if (j < last) { whole = true; break; }   // marks changed order
+                        last = j;
+                        old.Remove(m);
+                        if (!kept[j].Same(m)) { spot.Add(ToScreen(kept[j].Bounds)); spot.Add(ToScreen(m.Bounds)); }
+                    }
+                    foreach (var j in old.Values) spot.Add(ToScreen(kept[j].Bounds));
+                    damage = spot.Take();
+                    if (!damage.IsEmpty) damage.Inflate(2, 2);
+                    damage = Rectangle.Intersect(damage, canvas);
+                    if ((long)damage.Width * damage.Height * 2 > (long)W * H) whole = true;
                 }
+            }
+            if (whole)
+            {
+                if (ink == null || ink.Width != W || ink.Height != H)
+                {
+                    if (ink != null) ink.Dispose();
+                    ink = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                }
+                damage = canvas;
+                same = 0;
+            }
+            bool onTop = !whole && same == kept.Count;   // nothing under the top changed
+            if (!damage.IsEmpty)
+                using (var g = Graphics.FromImage(ink))
+                {
+                    g.SetClip(damage);
+                    g.Clear(Color.Transparent);
+                    PaintGround(g, still);
+                    DrawMarks(g, marks, 0, settled, damage, now);
+                }
+            else if (onTop && kept.Count < settled)
+                using (var g = Graphics.FromImage(ink)) DrawMarks(g, marks, kept.Count, settled, canvas, now);   // only the new marks
+            kept.RemoveRange(same, kept.Count - same);
+            for (int i = kept.Count; i < settled; i++) kept.Add(new Kept(marks[i]));
+            inkKey = key; inkGround = still; inkSheet = Current;
+            return settled;
+        }
+
+        /// <summary>
+        /// The ground under the marks, the same pixels as before the ink picture: the board paper (zoomed: the part in
+        /// view, rulings still thin), the frozen screen (zoomed: the part in view, enlarged), or the given backdrop.
+        /// 'g' is fresh: only its clip is set.
+        /// </summary>
+        void PaintGround(Graphics g, Bitmap still)
+        {
+            var canvas = new Rectangle(0, 0, W, H);
+            if (Book.OnBoard)
+            {
+                Paper.Paint(g, Board, canvas, RefH, PageZoom, Viewed ? new PointF(View.PanX, View.PanY) : PointF.Empty);
+                return;
+            }
+            if (still == null) return;
+            g.CompositingMode = CompositingMode.SourceCopy;
+            if (Book.Frozen != null && Viewed)
+            {
                 var seen = View.ToPage(new RectangleF(0, 0, W, H));
-                using (var g = Graphics.FromImage(still))
                 using (var ia = new System.Drawing.Imaging.ImageAttributes())
                 {
                     ia.SetWrapMode(WrapMode.TileFlipXY);   // the edges are not blended with transparency
-                    g.CompositingMode = CompositingMode.SourceCopy;
                     g.InterpolationMode = InterpolationMode.Bilinear;
                     g.PixelOffsetMode = PixelOffsetMode.Half;
-                    g.DrawImage(f.Backdrop, new Rectangle(0, 0, W, H), seen.X, seen.Y, seen.Width, seen.Height, GraphicsUnit.Pixel, ia);
+                    g.DrawImage(still, canvas, seen.X, seen.Y, seen.Width, seen.Height, GraphicsUnit.Pixel, ia);
                 }
-                stillKey = key;
             }
-            return still;
+            else
+            {
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.None;
+                g.DrawImage(still, canvas, canvas, GraphicsUnit.Pixel);
+            }
+            g.CompositingMode = CompositingMode.SourceOver;
         }
 
-        /// <summary>Forgets the enlarged picture of the frozen screen; without a frozen screen its memory goes back at once.</summary>
-        void DropGround()
+        /// <summary>Draws marks[from .. to) that reach into 'area' (canvas pixels), through the view.</summary>
+        void DrawMarks(Graphics g, List<Mark> marks, int from, int to, Rectangle area, double now)
         {
-            stillKey = null;
-            if (Book.Frozen != null || still == null) return;
-            still.Dispose();
-            still = null;
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.InterpolationMode = InterpolationMode.Bilinear;
+            var saved = g.Save();
+            RectangleF seen = area;
+            if (Viewed)
+            {
+                seen = View.ToPage(area);
+                g.TranslateTransform(View.PanX, View.PanY);
+                g.ScaleTransform(View.Zoom, View.Zoom);
+            }
+            for (int i = from; i < to; i++) if (marks[i].Bounds.IntersectsWith(seen)) marks[i].Draw(g, now);
+            g.Restore(saved);
         }
 
         // ---- ink ----
@@ -946,18 +1064,21 @@ namespace PhanTrang
             r.Inflate(2, 2);
             return Rectangle.Intersect(r, new Rectangle(0, 0, W, H));
         }
-
-        /// <summary>Repaints 'area': the board (or the given backdrop, or transparency), then marks, typing, pictures and the pointer.</summary>
+        /// <summary>
+        /// Repaints 'area': the board (or the given backdrop, or transparency) with the settled marks, copied from the
+        /// ink picture, then the marks still changing, typing, pictures and the pointer.
+        /// </summary>
         public void Paint(Graphics g, Rectangle area, Bitmap backdrop = null)
         {
-            var ground = PaperBitmap() ?? FrozenGround() ?? backdrop;
+            double now = Clock.Now;
+            int settled = UpdateInk(backdrop, now);
             g.SetClip(area);
             g.CompositingMode = CompositingMode.SourceCopy;
-            if (ground != null)
+            if (ink != null)
             {
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 g.PixelOffsetMode = PixelOffsetMode.None;
-                g.DrawImage(ground, area, area, GraphicsUnit.Pixel);
+                g.DrawImage(ink, area, area, GraphicsUnit.Pixel);
             }
             else g.Clear(Color.Transparent);
             g.CompositingMode = CompositingMode.SourceOver;
@@ -965,7 +1086,6 @@ namespace PhanTrang
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.InterpolationMode = InterpolationMode.Bilinear;
 
-            double now = Clock.Now;
             // the sheet itself through the view (page coordinates); at 100 % nothing is transformed
             bool viewed = Viewed;
             var saved = g.Save();
@@ -977,7 +1097,8 @@ namespace PhanTrang
                 g.ScaleTransform(View.Zoom, View.Zoom);
             }
             PaintGuides(g, seen);
-            foreach (var m in Current.Marks) if (m.Bounds.IntersectsWith(seen)) m.Draw(g, now);
+            var marks = Current.Marks;
+            for (int i = settled; i < marks.Count; i++) if (marks[i].Bounds.IntersectsWith(seen)) marks[i].Draw(g, now);
             if (typing != null) typing.Draw(g, now);
             Pictures.PaintPlacing(g, now);
             g.Restore(saved);
@@ -1071,6 +1192,7 @@ namespace PhanTrang
             Visible = false;
             glass.Hide();
             Stage.Reset();
+            Stage.ReleaseInk();   // a hidden layer keeps no picture of its ink; it is drawn again when shown
         }
 
         public void Raise() { glass.Raise(); }

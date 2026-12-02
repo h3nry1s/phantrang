@@ -13,6 +13,7 @@ namespace PhanTrang
         public const int MaxSide = 1600;                 // pixels kept: plenty for a projector, keeps memory small
         public const long MaxFileBytes = 30L << 20;      // refuse bigger files outright
         public Bitmap Img;
+        public override object Content { get { return Img; } }
         PointF center;
         SizeF size;
         float angle;                                     // degrees, clockwise
@@ -49,7 +50,7 @@ namespace PhanTrang
             return new PointF((float)(center.X + local.X * cos - local.Y * sin), (float)(center.Y + local.X * sin + local.Y * cos));
         }
 
-        void Reframe() { Bounds = Geo.Box(Corners(), 8); }
+        void Reframe() { Bounds = Geo.Box(Corners(), 8); Version++; }
 
         public override void Rescale(float k, PointF shift)
         {
@@ -123,7 +124,7 @@ namespace PhanTrang
                     if (src.Width < 1 || src.Height < 1 || (long)src.Width * src.Height > 120000000L) throw new InvalidDataException("Ảnh có kích thước không hợp lệ.");
                     double k = Math.Min(1.0, MaxSide / (double)Math.Max(src.Width, src.Height));
                     int w = Math.Max(1, (int)Math.Round(src.Width * k)), h = Math.Max(1, (int)Math.Round(src.Height * k));
-                    clean = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                    clean = new Bitmap(w, h, PixelFormat.Format32bppPArgb);   // premultiplied: GDI+ draws it without converting each time
                     using (var g = Graphics.FromImage(clean))
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;

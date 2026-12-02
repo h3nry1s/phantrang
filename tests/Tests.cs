@@ -4188,7 +4188,7 @@ static class T
         var rnd = new Random(seed);
         for (int i = 0; i < n; i++)
         {
-            var m = new PenMark { Color = i % 3 == 0 ? Color.Gold : Color.Red, Width = s.InkWidth, Highlighter = i % 7 == 3, Start = -1000, Done = -1000 };
+            var m = new PenMark { Color = i % 3 == 0 ? Color.Gold : Color.Red, Width = s.InkWidth, Highlighter = i % 7 == 3, Start = 0, Done = 0 };
             float x = (float)rnd.NextDouble() * s.W, y = (float)rnd.NextDouble() * s.H;
             for (int k = 0; k < 12; k++) { x += (float)(rnd.NextDouble() - 0.5) * 30 + 4; y += (float)(rnd.NextDouble() - 0.5) * 30; m.Add(new PointF(x, y)); }
             s.Current.Marks.Add(m);
@@ -4321,7 +4321,231 @@ static class T
             Console.WriteLine("         khung đầu nét " + first.ToString("0.00") + " ms, cuối nét " + last.ToString("0.00") + " ms");
             Check(last <= Math.Max(2.5 * first, first + 2), "cuối nét " + last.ToString("0.00") + " ms, đầu nét " + first.ToString("0.00") + " ms");
         });
+
+        // YC-044: after every kind of change, the canvas painted frame by frame (through the ink picture) is the
+        // canvas drawn the plain way from nothing
+        Action<Stage, LiveCanvas, string> alike = (s, live, what) =>
+        {
+            live.Step();
+            using (var want = Reference(s, Clock.Now)) { var d = Unlike(want, live.Bmp); if (d != null) throw new Exception(what + ": " + d); }
+        };
+        Action<Stage, PointF, int, bool> stroke = (s, at, seed, temporary) =>
+        {
+            var rnd = new Random(seed);
+            s.BeginStroke(at, false, temporary);
+            for (int k = 1; k <= 14; k++) s.ExtendStroke(new PointF(at.X + k * 9, at.Y + (float)(rnd.NextDouble() - 0.5) * 40));
+            s.EndAll();
+        };
+
+        foreach (var board in new[] { null, "green", "oli" })
+        {
+            string where = board == null ? "màn hình" : "bảng " + board;
+            Run("YC-044 " + where + ": thêm nét, tem, tẩy, hoàn tác, làm lại, xoá hết — từng khung y hệt vẽ lại từ đầu", () =>
+            {
+                var s = Canvas(480, 300, board);
+                Scatter(s, 40, 3);
+                using (var live = new LiveCanvas(s))
+                {
+                    alike(s, live, "lúc đầu");
+                    stroke(s, new PointF(60, 80), 1, false); alike(s, live, "thêm nét");
+                    s.AddStamp("totlam", new PointF(240, 150)); live.Step();   // popping: its size follows the clock
+                    foreach (var m in s.Current.Marks.OfType<StampMark>()) m.Start = -1000;
+                    s.Invalidate(); alike(s, live, "tem đã đứng");
+                    var target = s.Current.Marks.OfType<PenMark>().First();
+                    s.EraseAt(target.Pts[target.Pts.Count / 2]); alike(s, live, "đang tẩy");
+                    s.EndAll(); alike(s, live, "tẩy xong");
+                    s.Undo(); alike(s, live, "hoàn tác tẩy (nét quay lại, lên trên cùng)");
+                    s.Undo(); alike(s, live, "hoàn tác tem");
+                    s.Redo(); alike(s, live, "làm lại tem");
+                    s.ClearInk(); alike(s, live, "xoá hết");
+                    if (board == null) Eq(0L, s.InkBytes, "màn hình trống: không giữ ảnh đệm");
+                    else Eq(4L * 480 * 300, s.InkBytes, "trên bảng: một ảnh đệm cỡ màn (thay cho ảnh nền giấy)");
+                    s.Undo(); alike(s, live, "hoàn tác xoá hết");
+                }
+            });
+        }
+
+        Run("YC-044 thêm một nét chỉ vẽ nét đó vào ảnh đệm; tẩy một nét chỉ vẽ lại các nét quanh chỗ tẩy", () =>
+        {
+            var s = Canvas(640, 360, "green");
+            var counted = new List<CountedPen>();
+            for (int i = 0; i < 30; i++)
+            {
+                var m = new CountedPen { Color = Color.White, Width = 5, Start = 0, Done = 0 };
+                m.Add(new PointF(20 + (i % 6) * 100, 30 + (i / 6) * 65)); m.Add(new PointF(70 + (i % 6) * 100, 50 + (i / 6) * 65));
+                s.Current.Add(m);
+                counted.Add(m);
+            }
+            using (var live = new LiveCanvas(s))
+            {
+                Check(counted.All(m => m.Draws == 1), "lần đầu: mỗi nét vẽ một lần");
+                stroke(s, new PointF(300, 330), 4, false);
+                live.Step(); live.Step();
+                Check(counted.All(m => m.Draws == 1), "thêm nét: nét cũ không vẽ lại (" + counted.Sum(m => m.Draws) + " lần)");
+                s.EraseAt(new PointF(45, 40));
+                s.EndAll();
+                live.Step();
+                Check(counted.Where(m => m.Pts[0].X > 300).All(m => m.Draws == 1), "nét xa chỗ tẩy không vẽ lại");
+                using (var want = Reference(s, Clock.Now)) { var d = Unlike(want, live.Bmp); if (d != null) throw new Exception(d); }
+            }
+        });
+
+        Run("YC-044 «Vẽ tạm»: nét mờ dần nằm trên ảnh đệm, mất hẳn thì ảnh y hệt; nét thường vẽ sau nó vẫn đúng thứ tự", () =>
+        {
+            var s = Canvas(480, 300, "green");
+            Scatter(s, 25, 8);
+            using (var live = new LiveCanvas(s))
+            {
+                stroke(s, new PointF(80, 120), 2, true);
+                stroke(s, new PointF(90, 125), 6, false);   // drawn over the fading one
+                alike(s, live, "vừa vẽ");
+                System.Threading.Thread.Sleep(250);
+                live.Step();
+                Check(s.Current.Marks.Any(m => m.Temporary && m.Alpha < 1 && m.Alpha > 0), "đang mờ");
+                alike(s, live, "đang mờ");
+                System.Threading.Thread.Sleep(600);
+                alike(s, live, "mất hẳn");
+                Check(!s.Current.Marks.Any(m => m.Temporary), "nét tạm đã đi");
+            }
+        });
+
+        Run("YC-044 bảng: đổi trang, đổi nền, phóng 2× và kéo, đổi cỡ màn — y hệt vẽ lại từ đầu", () =>
+        {
+            var s = Canvas(480, 300, "green");
+            Scatter(s, 30, 9);
+            using (var live = new LiveCanvas(s))
+            {
+                s.NextPage(); alike(s, live, "sang trang mới (trống)");
+                stroke(s, new PointF(100, 100), 3, false); alike(s, live, "nét ở trang 2");
+                s.PrevPage(); alike(s, live, "về trang 1");
+                s.SetBoard("grid"); alike(s, live, "đổi nền ô vuông");
+                s.View.ZoomAt(new PointF(200, 150), 2f); alike(s, live, "phóng 2×");
+                stroke(s, s.ToPage(new PointF(150, 200)), 5, false); alike(s, live, "vẽ khi phóng");
+                s.View.PanBy(-25, 10); alike(s, live, "kéo trang");
+                s.Undo(); alike(s, live, "hoàn tác khi phóng");
+                s.View.Reset(); alike(s, live, "về 100%");
+            }
+            s.Resize(400, 250, true);
+            using (var live = new LiveCanvas(s)) alike(s, live, "đổi cỡ màn");
+        });
+
+        Run("YC-044 đứng hình (100% và 2×), vẽ lên, thoát (YC-042): y hệt vẽ lại từ đầu", () =>
+        {
+            var s = Canvas(480, 300, null);
+            Scatter(s, 20, 12);
+            using (var live = new LiveCanvas(s))
+            {
+                var shot = new Bitmap(480, 300, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(shot)) { g.Clear(Color.SteelBlue); g.FillEllipse(Brushes.Orange, 100, 50, 260, 180); }
+                s.Freeze(shot); alike(s, live, "đứng hình 100%");
+                stroke(s, new PointF(50, 60), 7, false); alike(s, live, "vẽ lên ảnh đứng");
+                s.View.ZoomAt(new PointF(240, 150), 2f); alike(s, live, "phóng 2×");
+                stroke(s, s.ToPage(new PointF(300, 100)), 8, false); alike(s, live, "vẽ khi phóng");
+                s.Unfreeze(); alike(s, live, "thoát: nét về màn hình thật");
+            }
+        });
+
+        Run("YC-044 gõ chữ (dòng kẻ dưới mọi nét): vẽ từng khung = vẽ lại toàn màn; gõ xong thì y hệt vẽ lại từ đầu", () =>
+        {
+            var s = Canvas(480, 300, "oli");
+            Scatter(s, 25, 13);
+            using (var live = new LiveCanvas(s))
+            {
+                s.ShowTyping("Bài 1", "mali", 30);
+                live.Step();
+                s.ShowTyping("Bài 1: x²", "mali", 30);
+                live.Step();
+                using (var full = new Bitmap(480, 300, PixelFormat.Format32bppPArgb))
+                {
+                    using (var g = Graphics.FromImage(full)) s.Paint(g, new Rectangle(0, 0, 480, 300));
+                    var d = Unlike(full, live.Bmp); if (d != null) throw new Exception("đang gõ: " + d);
+                }
+                s.CommitTyping();
+                s.StopTyping();
+                alike(s, live, "gõ xong");
+            }
+        });
+
+        Run("YC-044 ảnh chèn: lưu PArgb; kéo, xoay, hoàn tác — y hệt vẽ lại từ đầu", () =>
+        {
+            byte[] png;
+            using (var src = new Bitmap(200, 120, PixelFormat.Format32bppArgb))
+            using (var ms = new MemoryStream())
+            {
+                using (var g = Graphics.FromImage(src)) { g.Clear(Color.Beige); g.FillEllipse(Brushes.Navy, 20, 10, 160, 100); }
+                src.Save(ms, ImageFormat.Png);
+                png = ms.ToArray();
+            }
+            var pic = PictureMark.FromBytes(png);
+            Eq(PixelFormat.Format32bppPArgb, pic.Img.PixelFormat, "ảnh chèn");
+            var s = Canvas(480, 300, "green");
+            Scatter(s, 20, 14);
+            using (var live = new LiveCanvas(s))
+            {
+                s.Pictures.Begin(pic, new PointF(200, 150)); alike(s, live, "đang đặt ảnh");
+                s.Pictures.Drop(new PointF(220, 150));
+                foreach (var m in s.Current.Marks) m.Start = Math.Min(m.Start, -1000);
+                s.Pictures.Choose(null);
+                alike(s, live, "đặt xong");
+                stroke(s, new PointF(150, 140), 15, false); alike(s, live, "nét trên ảnh");
+                s.Pictures.Choose(pic);
+                s.Pictures.Grab(pic.Center);
+                s.Pictures.Drag(new PointF(pic.Center.X + 40, pic.Center.Y - 20), false);
+                s.Pictures.Choose(null); alike(s, live, "đang kéo ảnh (nằm dưới nét)");
+                s.Pictures.Choose(pic); s.Pictures.Release();
+                s.Pictures.Turn(180); s.Pictures.Choose(null); alike(s, live, "xoay 180° (khung bao không đổi)");
+                s.Undo(); alike(s, live, "hoàn tác xoay");
+                s.Undo(); alike(s, live, "hoàn tác kéo");
+            }
+        });
+
+        Run("YC-044 ẩn lớp vẽ trả lại ảnh đệm; hiện lại vẽ y hệt", () =>
+        {
+            var s = Canvas(480, 300, null);
+            Scatter(s, 20, 16);
+            using (var live = new LiveCanvas(s))
+            {
+                Eq(4L * 480 * 300, s.InkBytes, "màn có nét: một ảnh đệm");
+                s.ReleaseInk();
+                Eq(0L, s.InkBytes, "đã trả");
+                s.Reset(); alike(s, live, "vẽ lại sau khi trả");
+            }
+        });
+
+        Run("YC-044 đo: trang 2000 nét ở 1080p, rê phấn không vẽ ≤ 3 lần trang trống (cùng máy)", () =>
+        {
+            Func<int, double> hover = n =>
+            {
+                var s = Canvas(1920, 1080, "green");
+                s.Look.Hidden = false;
+                Scatter(s, n, 21);
+                using (var live = new LiveCanvas(s))
+                using (var g = Graphics.FromImage(live.Bmp))
+                {
+                    int x = 400;
+                    var sw = new System.Diagnostics.Stopwatch();
+                    for (int i = 0; i < 60; i++)
+                    {
+                        if (i == 10) sw.Start();
+                        x += 3;
+                        var r = s.Frame(x, 600, 0.01, Clock.Now);
+                        if (!r.IsEmpty) s.Paint(g, r);
+                    }
+                    return sw.Elapsed.TotalMilliseconds / 50;
+                }
+            };
+            double empty = hover(0), full = hover(2000);
+            Console.WriteLine("         rê phấn: trang trống " + empty.ToString("0.00") + " ms, 2000 nét " + full.ToString("0.00") + " ms");
+            Check(full <= Math.Max(3 * empty, empty + 2), "2000 nét " + full.ToString("0.00") + " ms, trang trống " + empty.ToString("0.00") + " ms");
+        });
     }
+}
+
+/// <summary>A pen line that counts how often it is drawn (the ink picture must not draw settled lines again).</summary>
+sealed class CountedPen : PenMark
+{
+    public int Draws;
+    public override void Draw(Graphics g, double now) { Draws++; base.Draw(g, now); }
 }
 
 /// <summary>The Microsoft Store for the «Cập nhật» tests: answers at once, never really asks the Store.</summary>
