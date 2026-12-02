@@ -40,7 +40,7 @@ namespace PhanTrang
         /// <summary>The bar and the panel show the class tools again (a card opened or closed, an instrument, another class).</summary>
         void RefreshClassUi()
         {
-            toolbar.Rebuild();
+            RebuildBars();
             if (panel.Active) panel.Rebuild();
         }
 
@@ -68,7 +68,7 @@ namespace PhanTrang
                 case PanelLayout.EditList: EditRoster(); return;
                 case PanelLayout.AllClasses: ShowClassMenuBeside(panel.ScreenBoxOf(id)); return;
             }
-            if (id.StartsWith("class:", StringComparison.Ordinal)) { toolbar.CloseChoices(); ClassTool(id.Substring(6)); }
+            if (id.StartsWith("class:", StringComparison.Ordinal)) { CloseChoices(); ClassTool(id.Substring(6)); }
         }
 
         /// <summary>«+ Lớp mới» of the panel: the name over a paused board (like the class menu, YC-029), then its list.</summary>
@@ -214,7 +214,7 @@ namespace PhanTrang
             if (!classWatched)
             {
                 classWatched = true;
-                ClassChanged += () => { if (toolbar != null) RefreshClassUi(); };
+                ClassChanged += () => { if (boards != null) RefreshClassUi(); };
             }
             return CurrentClassName;
         }
@@ -247,7 +247,7 @@ namespace PhanTrang
             {
                 bool open = cards.OfType<TimerCard>().Any();
                 string now = open ? BarLayout.Badge(TimerLeft) : null;
-                if (now != badgeShown) { badgeShown = now; toolbar.Rebuild(); }
+                if (now != badgeShown) { badgeShown = now; RebuildBars(); }
                 if (!open) { badgeTicker.Stop(); badgeTicker.Dispose(); badgeTicker = null; }
             };
             badgeTicker.Start();

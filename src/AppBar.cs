@@ -127,6 +127,31 @@ namespace PhanTrang
             return bar != null && bar.Any(b => b.Id == "expand") ? "expand" : "collapse";
         }
 
+        /// <summary>
+        /// What the bar of board 'b' shows: that board's tools, colour, pages, Hoàn tác, zoom and Thu gọn (every monitor
+        /// has its own bar, YC-040); the layout, the shortcuts and the class (the same on every bar) come from 'shared'.
+        /// </summary>
+        public static BarState Of(MonitorBoard b, BarState shared)
+        {
+            var t = b.Tools;
+            var st = b.Stage;
+            var book = st.Book;
+            var ink = Catalog.Inks.FirstOrDefault(c => c[0] == t.Ink) ?? Catalog.Inks[0];
+            string w = t.WriteTool;
+            return new BarState
+            {
+                Tool = t.Tool, Pen = t.PenKind ?? (IsPen(w) ? w : "draw"), ShapeKind = t.ShapeKind, InkHex = ink[2],
+                Pointer = t.Pointer, StampKind = t.StampKind, Stamps = shared.Stamps,
+                Collapsed = b.Collapsed, Full = shared.Full,
+                CanUndo = st.CanUndo, CanRedo = st.CanRedo, HasInk = st.HasInk,
+                OnBoard = book.OnBoard, Board = st.Board, BoardLabel = Catalog.Label(Catalog.Boards, st.Board),
+                PageLabel = book.PageLabel, OnFirst = book.OnFirst, OnLast = book.OnLast,
+                BoardKey = shared.BoardKey, ClearKey = shared.ClearKey,
+                Zoomable = true, Zoom = book.Zoomable ? b.Zoom.Zoom : 1, Frozen = book.Frozen != null,
+                ClassName = shared.ClassName, TimerLeft = shared.TimerLeft, PanelOpen = shared.PanelOpen,
+            };
+        }
+
         public static List<ToolButton> Bar(BarState s)
         {
             string tool = s.Tool, mode = ModeOf(tool);
@@ -343,48 +368,127 @@ namespace PhanTrang
         }
     }
 
-    /// <summary>The toolbar's buttons and what they do.</summary>
-    sealed partial class TeacherApp
+
+    /// <summary>
+    /// What a press on a bar does to its own board, as plain rules (testable without windows). Every monitor has its
+    /// own bar (YC-040), and a press on it changes only that monitor's board.
+    /// </summary>
+    public static class BarPress
     {
         /// <summary>The tools of the "Viết" mode; the last one used is picked up again when the mode is chosen.</summary>
-        static readonly string[] WritingTools = { "type", "draw", "vanish", "hl", "shape", "eraser", "image" };
+        public static readonly string[] WritingTools = { "type", "draw", "vanish", "hl", "shape", "eraser", "image" };
 
-        static string ModeOf(string tool) { return BarLayout.ModeOf(tool); }
+        /// <summary>
+        /// The tool a press ("kind:arg") puts in hand on the bar's board, from what is in hand there now; null when the
+        /// press does not change the tool. «Viết» picks up the board's last writing tool (never «Ảnh» off the board);
+        /// the pen already in hand puts it down (Chuột, the ink stays); the hand again gives back what it replaced;
+        /// a colour picked in Chuột or Chỉ takes up the writing tool.
+        /// </summary>
+        public static string ToolFor(string kind, string arg, ToolState t, bool onBoard)
+        {
+            switch (kind)
+            {
+                case "mode":
+                    if (arg == "mouse") return "mouse";
+                    if (arg == "point") return "pointer";
+                    if (arg == "grade") return "stamp";
+                    string w = WritingTools.Contains(t.WriteTool) ? t.WriteTool : "type";
+                    return w == "image" && !onBoard ? "type" : w;
+                case "tool":
+                    if (arg == "pan" && t.Tool == "pan") return t.ToolBeforePan ?? "pointer";
+                    return BarLayout.IsPen(arg) && t.Tool == arg ? "mouse" : arg;
+                case "pen": return BarLayout.IsPen(arg) ? arg : null;   // from the ⌄ of «Vẽ tay»: always takes that pen
+                case "look": return "pointer";
+                case "shape": return "shape";
+                case "stamp": return "stamp";
+                case "color": return t.Tool == "mouse" || t.Tool == "pointer" ? t.WriteTool : null;
+            }
+            return null;
+        }
 
+        /// <summary>A pointer look, shape, stamp, colour or width picked on a bar goes into that board's tools. False for any other press.</summary>
+        public static bool Choose(string kind, string arg, ToolState t)
+        {
+            switch (kind)
+            {
+                case "look": t.Pointer = arg; return true;
+                case "shape": t.ShapeKind = arg; return true;
+                case "stamp": t.StampKind = arg; return true;
+                case "color": t.Ink = arg; return true;
+                case "width": t.PenWidth = arg; return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The page «Bảng» shows on board 'b': 'kind' when one was picked (its ⌄), else the chip opens the board (the
+        /// page last shown there, or 'saved') or closes it ("none").
+        /// </summary>
+        public static string BoardAfter(MonitorBoard b, string kind, string saved)
+        {
+            if (!string.IsNullOrEmpty(kind)) return kind;
+            var book = b.Stage.Book;
+            return book.OnBoard ? "none" : (book.PageBoard ?? saved);
+        }
+
+        /// <summary>Hoàn tác, Làm lại, Xoá bảng, Trang trước / sau: on the pages of the bar's own board only. False for any other press.</summary>
+        public static bool OnPages(MonitorBoard b, string id)
+        {
+            var st = b.Stage;
+            switch (id)
+            {
+                case "undo": st.Undo(); return true;
+                case "redo": st.Redo(); return true;
+                case "clear": st.ClearInk(); return true;
+                case "prev": st.PrevPage(); return true;
+                case "next": st.NextPage(); return true;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>The toolbars' buttons and what they do: every board has its own bar, and a press acts on that board.</summary>
+    sealed partial class TeacherApp
+    {
         static bool IsPen(string tool) { return BarLayout.IsPen(tool); }
 
         static ToolButton Btn(string id, string icon, string label, bool on = false) { return new ToolButton { Id = id, Icon = icon, Label = label, On = on }; }
-
-        /// <summary>The pen the "Vẽ tay" button shows when none is in hand: the last one used in this run.</summary>
-        string penKind;
-        string Pen { get { var w = Main.Tools.WriteTool; return penKind ?? (IsPen(w) ? w : "draw"); } }
 
         /// <summary>Compact bar (with «Thêm», the default) or the full one, as chosen in Cài đặt › Cơ bản.</summary>
         bool FullBar { get { return Settings.ToolbarLayout == "full"; } }
 
         static string WithKey(KeyCombo k) { return k.IsNone ? "" : " · " + k.Display.Replace(" + ", "+"); }
 
-        string InkHex { get { var ink = Catalog.Inks.FirstOrDefault(c => c[0] == Main.Tools.Ink) ?? Catalog.Inks[0]; return ink[2]; } }
-
-        /// <summary>What the bar shows right now.</summary>
-        BarState BarNow()
+        /// <summary>What every bar shows alike: the layout, the shortcuts, the class and its countdown.</summary>
+        BarState SharedBar()
         {
-            var book = Stage.Book;
             return new BarState
             {
-                Tool = Main.Tools.Tool, Pen = Pen, ShapeKind = Main.Tools.ShapeKind, InkHex = InkHex,
-                Pointer = Main.Tools.Pointer, StampKind = Main.Tools.StampKind, Stamps = Settings.Stamps,
-                Collapsed = collapsed, Full = FullBar,
-                CanUndo = Stage.CanUndo, CanRedo = Stage.CanRedo, HasInk = Stage.HasInk,
-                OnBoard = book.OnBoard, Board = Stage.Board, BoardLabel = Catalog.Label(Catalog.Boards, Stage.Board),
-                PageLabel = book.PageLabel, OnFirst = book.OnFirst, OnLast = book.OnLast,
+                Stamps = Settings.Stamps, Full = FullBar,
                 BoardKey = WithKey(Settings.BoardKey), ClearKey = WithKey(Settings.ClearKey),
-                Zoomable = true, Zoom = book.Zoomable ? zoom.Zoom : 1, Frozen = book.Frozen != null,
                 ClassName = ClassOnBar(), TimerLeft = TimerLeft, PanelOpen = Settings.ClassPanelOpen,
             };
         }
 
-        List<ToolButton> MainButtons() { return BarLayout.Bar(BarNow()); }
+        /// <summary>What the bar of board 'b' shows right now.</summary>
+        BarState BarNow(MonitorBoard b) { return BarLayout.Of(b, SharedBar()); }
+
+        List<ToolButton> MainButtons(MonitorBoard b) { return BarLayout.Bar(BarNow(b)); }
+
+        /// <summary>Gives board 'b' its own toolbar: its buttons show that board, and a press on it acts on that board.</summary>
+        void GiveBar(MonitorBoard b)
+        {
+            b.Bar = new Toolbar { MainButtons = () => MainButtons(b), ChoiceButtons = id => ChoiceButtons(b, id), Pressed = id => OnToolbar(b, id) };
+        }
+
+        /// <summary>The toolbar of the main board: the tray, the dialogs and the «Lớp học» panel go with it.</summary>
+        Toolbar toolbar { get { return Main.Bar; } }
+
+        /// <summary>Every bar in use asks again for its buttons (something they all show changed: the class, the countdown, a setting).</summary>
+        void RebuildBars() { foreach (var b in boards.All) b.Bar.Rebuild(); }
+
+        /// <summary>Closes the row of choices open on any bar.</summary>
+        void CloseChoices() { foreach (var b in boards.All) b.Bar.CloseChoices(); }
 
         static string BoardShortName(string id, string fallback)
         {
@@ -402,28 +506,30 @@ namespace PhanTrang
 
         static ToolButton Sized(ToolButton b, int width) { b.Width = width; return b; }
 
-        List<ToolButton> ChoiceButtons(string id)
+        /// <summary>A row of choices on the bar of board 'b'.</summary>
+        List<ToolButton> ChoiceButtons(MonitorBoard b, string id)
         {
+            var t = b.Tools;
+            var st = b.Stage;
             switch (id)
             {
-                case "extra": return BarLayout.More(BarNow());
+                case "extra": return BarLayout.More(BarNow(b));
                 case "tool:draw":
                 case "tool:hl":
                 case "tool:vanish":
-                    return BarLayout.PenChoices(BarNow());
+                    return BarLayout.PenChoices(BarNow(b));
                 case "tool:shape":
-                    return Catalog.Shapes.Select(s => Sized(Btn("shape:" + s[0], "shape:" + s[0], s[1], s[0] == Main.Tools.ShapeKind), 92)).ToList();
+                    return Catalog.Shapes.Select(s => Sized(Btn("shape:" + s[0], "shape:" + s[0], s[1], s[0] == t.ShapeKind), 92)).ToList();
                 case "color":
-                    var inks = Catalog.Inks.Select(c => Sized(Btn("color:" + c[0], "color:" + c[2], c[1], c[0] == Main.Tools.Ink), 74)).ToList();
+                    var inks = Catalog.Inks.Select(c => Sized(Btn("color:" + c[0], "color:" + c[2], c[1], c[0] == t.Ink), 74)).ToList();
                     inks.Add(ToolButton.Line());
-                    inks.AddRange(Catalog.Widths.Select(w => Sized(Btn("width:" + w[0], "width:" + w[0], w[1], w[0] == Main.Tools.PenWidth), 70)));
+                    inks.AddRange(Catalog.Widths.Select(w => Sized(Btn("width:" + w[0], "width:" + w[0], w[1], w[0] == t.PenWidth), 70)));
                     return inks;
                 case "board":
                     // the six boards; switching the board off is the chip itself
-                    var boards = Catalog.Boards.Skip(1).Select(b => Sized(Btn("board:" + b[0], "swatch:" + b[0], BoardShortName(b[0], b[1]), b[0] == Stage.Board), 72)).ToList();
-                    return boards;
+                    return Catalog.Boards.Skip(1).Select(k => Sized(Btn("board:" + k[0], "swatch:" + k[0], BoardShortName(k[0], k[1]), k[0] == st.Board), 72)).ToList();
                 case "tool:image":
-                    bool chosen = Stage.Pictures.Chosen != null;
+                    bool chosen = st.Pictures.Chosen != null;
                     return new List<ToolButton>
                     {
                         new ToolButton { Id = "image:add", Icon = "addimage", Label = "Thêm ảnh", Width = 80 },
@@ -435,10 +541,10 @@ namespace PhanTrang
             return new List<ToolButton>();
         }
 
-        /// <summary>A tool from the toolbar: for the toolbar's board.</summary>
+        /// <summary>A tool for the main board (the start-up switches of the self-tests).</summary>
         void SetTool(string tool) { SetTool(Main, tool); }
 
-        /// <summary>Puts 'tool' in hand on board 'b' (and saves it as the choice for next time).</summary>
+        /// <summary>Puts 'tool' in hand on board 'b' (and saves it as the choice for next time, and for that monitor).</summary>
         void SetTool(MonitorBoard b, string tool)
         {
             var t = b.Tools;
@@ -446,35 +552,41 @@ namespace PhanTrang
             if (tool == "mouse" && b.Stage.Book.Frozen != null) tool = "pan";
             if (tool != t.Tool) Usage.Count("tool." + tool);
             if (tool == "pan" && t.Tool != "pan") t.ToolBeforePan = t.Tool;
-            if (IsPen(tool)) penKind = tool;
-            Keep(b, s => { if (WritingTools.Contains(tool)) s.WriteTool = tool; s.Tool = tool; });
-            if (tool == "type") OpenTyping(b); else CloseTyping();
+            if (IsPen(tool)) t.PenKind = tool;
+            Keep(b, s => { if (BarPress.WritingTools.Contains(tool)) s.WriteTool = tool; s.Tool = tool; });
+            // the typing panel is shared: another board's tool leaves a line being typed elsewhere alone
+            if (tool == "type") OpenTyping(b); else if (b == TypeBoard) CloseTyping();
             UpdateInput();
         }
 
-        void OnToolbar(string id)
+        /// <summary>A press on the bar of board 'b'.</summary>
+        void OnToolbar(MonitorBoard b, string id)
         {
+            var bar = b.Bar;
             string countKey;
             id = BarLayout.Unwrap(id, out countKey);   // a press from the «Thêm» row: counted, then handled like the bar's own button
             if (countKey != null) Usage.Count(countKey);
-            string pressKey = BarLayout.PressKey(id, toolbar.OpenChoices);
+            string pressKey = BarLayout.PressKey(id, bar.OpenChoices);
             if (pressKey != null) Usage.Count(pressKey);
-            if (id == "more:" + PanelLayout.Chip || id == PanelLayout.Chip)   // «Lớp 6C ⌄»: opens or folds the «Lớp học» panel (YC-031)
+            if (id == "more:" + PanelLayout.Chip || id == PanelLayout.Chip)   // «Lớp 6C ⌄»: opens or folds the one «Lớp học» panel (YC-031)
             {
-                toolbar.CloseChoices();
+                bar.CloseChoices();
                 SetPanelOpen(PanelLayout.OpenAfter(Settings.ClassPanelOpen, id));
                 return;
             }
             int colon = id.IndexOf(':');
             string kind = colon < 0 ? id : id.Substring(0, colon), arg = colon < 0 ? "" : id.Substring(colon + 1);
-            if (kind == "more") { toolbar.ToggleChoices(arg); return; }
-            string before = Main.Tools.Tool;
-            Do(kind, arg, id);
-            if (Main.Tools.Tool != before) Coach(Main.Tools.Tool);
+            if (kind == "more") { bar.ToggleChoices(arg); return; }
+            string before = b.Tools.Tool;
+            Do(b, kind, arg, id);
+            if (b.Tools.Tool != before) Coach(b, b.Tools.Tool);
         }
 
-        /// <summary>A one-line tip above the bar after switching tools, the first three times for each tool.</summary>
-        void Coach(string tool)
+        /// <summary>
+        /// A one-line tip above the bar of board 'b' after switching tools, the first three times for each tool (counted
+        /// once for all bars, not three times per monitor).
+        /// </summary>
+        void Coach(MonitorBoard b, string tool)
         {
             string[][] tip;
             switch (tool)
@@ -494,72 +606,70 @@ namespace PhanTrang
             }
             if (Settings.HintSeen(tool) >= 3) return;
             Settings.MarkHint(tool);
-            toolbar.Coach(tip);
+            b.Bar.Coach(tip);
         }
 
-        void Do(string kind, string arg, string id)
+        void Do(MonitorBoard b, string kind, string arg, string id)
         {
+            var st = b.Stage;
+            string tool = BarPress.ToolFor(kind, arg, b.Tools, st.Book.OnBoard);
             switch (kind)
             {
                 case "mode":
-                    toolbar.CloseChoices();
-                    if (arg == "mouse") SetTool("mouse");
-                    else if (arg == "point") SetTool("pointer");
-                    else if (arg == "grade") SetTool("stamp");
-                    else
-                    {
-                        string w = WritingTools.Contains(Main.Tools.WriteTool) ? Main.Tools.WriteTool : "type";
-                        if (w == "image" && !Stage.Book.OnBoard) w = "type";
-                        SetTool(w);
-                    }
+                    b.Bar.CloseChoices();
+                    SetTool(b, tool);
                     return;
                 case "tool":
-                    toolbar.CloseChoices();
-                    // the hand again: back to what was in hand before it
-                    if (arg == "pan" && Main.Tools.Tool == "pan") { SetTool(Main.Tools.ToolBeforePan ?? "pointer"); return; }
-                    // clicking the pen already in hand puts it down: back to the normal mouse, the ink stays
-                    SetTool(IsPen(arg) && Main.Tools.Tool == arg ? "mouse" : arg);
-                    if (arg == "image" && !Stage.Current.Marks.OfType<PictureMark>().Any()) AddImage();   // nothing to arrange yet: pick one
+                    b.Bar.CloseChoices();
+                    SetTool(b, tool);
+                    if (arg == "image" && !st.Current.Marks.OfType<PictureMark>().Any()) AddImage(b);   // nothing to arrange yet: pick one
                     return;
-                case "pen": if (IsPen(arg)) SetTool(arg); return;   // from the ⌄ of «Vẽ tay»: always takes that pen
-                case "look": Keep(Main, t => t.Pointer = arg); SetTool("pointer"); return;
-                case "shape": Keep(Main, t => t.ShapeKind = arg); SetTool("shape"); return;
-                case "stamp": Keep(Main, t => t.StampKind = arg); SetTool("stamp"); return;
+                case "pen": if (tool != null) SetTool(b, tool); return;
+                case "look":
+                case "shape":
+                case "stamp":
                 case "color":
-                    Keep(Main, t => t.Ink = arg);
-                    if (Main.Tools.Tool == "mouse" || Main.Tools.Tool == "pointer") SetTool(Main.Tools.WriteTool);
+                case "width":
+                    Keep(b, t => BarPress.Choose(kind, arg, t));
+                    if (tool != null) SetTool(b, tool);
                     return;
-                case "width": Keep(Main, t => t.PenWidth = arg); return;
-                case "board": if (arg.Length > 0) SetBoard(arg); else ToggleBoard(); return;
+                case "board": SetBoard(b, BarPress.BoardAfter(b, arg, Settings.BoardKind)); return;
                 case "image":
-                    if (arg == "add") AddImage();
+                    if (arg == "add") AddImage(b);
                     else
                     {
-                        if (arg == "left") Stage.Pictures.Turn(-90);
-                        else if (arg == "right") Stage.Pictures.Turn(90);
-                        else if (arg == "delete") Stage.Pictures.Delete();
+                        if (arg == "left") st.Pictures.Turn(-90);
+                        else if (arg == "right") st.Pictures.Turn(90);
+                        else if (arg == "delete") st.Pictures.Delete();
                         Refresh();
                     }
                     return;
-                case "class": toolbar.CloseChoices(); ClassTool(arg); return;
-                case "zoom": ZoomButton(arg); return;
+                case "class": b.Bar.CloseChoices(); ClassTool(arg); return;
+                case "zoom": ZoomButton(b, arg); return;
             }
             switch (id)
             {
-                case "undo": Stage.Undo(); Refresh(); break;
-                case "redo": Stage.Redo(); Refresh(); break;
-                case "clear": ClearInk(); break;
-                case "prev": Stage.PrevPage(); RefreshTyping(); Refresh(); break;
-                case "next": Stage.NextPage(); RefreshTyping(); Refresh(); break;
-                case "collapse": collapsed = true; CloseTyping(); Refresh(); break;
-                case "expand": collapsed = false; if (Main.Tools.Tool == "type") OpenTyping(); Refresh(); break;
-                case "exit": TurnOff(); break;
-                case "update": toolbar.CloseChoices(); CheckForUpdate(); break;
+                case "undo":
+                case "redo":
+                    BarPress.OnPages(b, id); Refresh(); break;
+                case "prev":
+                case "next":
+                    BarPress.OnPages(b, id); RefreshTyping(); Refresh(); break;
+                case "clear": ClearInk(b); break;
+                case "collapse": b.Collapsed = true; if (b == TypeBoard) CloseTyping(); Refresh(); break;
+                case "expand": b.Collapsed = false; if (b.Tools.Tool == "type") OpenTyping(b); Refresh(); break;
+                case "exit": TurnOff(); break;   // «Tắt» on any bar switches the whole of Phấn Trắng off (owner 02/12)
+                case "update": b.Bar.CloseChoices(); CheckForUpdate(); break;
             }
         }
 
-        /// <summary>Thu gọn / Mở rộng from the tray menu (on the bar: double-click its grip).</summary>
-        void ToggleCollapse() { OnToolbar(collapsed ? "expand" : "collapse"); toolbar.Rebuild(); }
+        /// <summary>Thu gọn / Mở rộng from the tray menu: every bar, as the main one goes (on a bar: double-click its grip).</summary>
+        void ToggleCollapse()
+        {
+            string id = Main.Collapsed ? "expand" : "collapse";
+            foreach (var b in boards.All.ToList()) Do(b, id, "", id);
+            RebuildBars();
+        }
 
         void SetBoard(string kind) { SetBoard(Main, kind); }
 
@@ -578,7 +688,7 @@ namespace PhanTrang
 
         void ToggleBoard() { ToggleBoard(null); }
 
-        /// <summary>Opens or closes the board page on board 'b' (null: the toolbar's).</summary>
+        /// <summary>Opens or closes the board page on board 'b' (null: the main one).</summary>
         void ToggleBoard(MonitorBoard b)
         {
             if (!on)
@@ -588,8 +698,7 @@ namespace PhanTrang
                 if (b != null) b = UnderMouse;   // the boards were only just put on their monitors
             }
             b = b ?? Main;
-            var st = b.Stage;
-            SetBoard(b, st.Book.OnBoard ? "none" : (st.Book.PageBoard ?? Settings.BoardKind));
+            SetBoard(b, BarPress.BoardAfter(b, null, Settings.BoardKind));
         }
     }
 }

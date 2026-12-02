@@ -160,7 +160,7 @@ namespace PhanTrang
             menu.Items.Add(power);
             menu.Items.Add(Entry(on && Stage.Book.OnBoard ? "Đóng bảng" : "Mở bảng", ToggleBoard, "board", ShortcutText(Settings.BoardKey)));
             menu.Items.Add(ClassMenu());
-            if (on) menu.Items.Add(Entry(collapsed ? "Mở rộng thanh công cụ" : "Thu gọn thanh công cụ", ToggleCollapse, collapsed ? "expand" : "collapse"));
+            if (on) menu.Items.Add(Entry(Main.Collapsed ? "Mở rộng thanh công cụ" : "Thu gọn thanh công cụ", ToggleCollapse, Main.Collapsed ? "expand" : "collapse"));
             if (on && Stage.HasInk) menu.Items.Add(Entry("Xoá hết nét", ClearInk, "clear", ShortcutText(Settings.ClearKey)));
 
             menu.Items.Add(new ToolStripSeparator());
@@ -259,6 +259,8 @@ namespace PhanTrang
             if (shot != null) After(500, () => MenuPicture(shot));
             string barShot = Value(args, "--bar-shot");
             if (barShot != null) After(600, () => BarPicture(barShot, Value(args, "--popup"), Value(args, "--scale")));
+            string barsShot = Value(args, "--bars-shot");
+            if (barsShot != null) After(600, () => BarsPicture(barsShot, Value(args, "--scale")));
             string panelShot = Value(args, "--panel-shot");
             if (panelShot != null) After(600, () => PanelPicture(panelShot, args.Contains("--folded"), Value(args, "--scale")));
             var guideArg = args.FirstOrDefault(a => a.StartsWith("--guide"));
@@ -293,8 +295,50 @@ namespace PhanTrang
         {
             double k;
             if (scale == null || !double.TryParse(scale, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out k) || k < 0.5 || k > 4) k = 1;
-            var bar = new Toolbar { MainButtons = MainButtons, ChoiceButtons = ChoiceButtons };
+            var main = Main;
+            var bar = new Toolbar { MainButtons = () => MainButtons(main), ChoiceButtons = id => ChoiceButtons(main, id) };
             using (var bmp = bar.Picture(k, open)) bmp.Save(path, ImageFormat.Png);
+        }
+
+        /// <summary>
+        /// Self-test (YC-040): the bars of two made-up monitors, one above the other, drawn straight into a PNG at
+        /// --scale=, each from its own board: the first in «Viết» (Vẽ tay, yellow) on the green board zoomed in, with
+        /// a stamp to undo; the second in Chuột on the screen. Shows on a one-monitor machine (CI) that every bar draws
+        /// its own board. No screen capture, nothing switched on.
+        /// </summary>
+        void BarsPicture(string path, string scale)
+        {
+            double k;
+            if (scale == null || !double.TryParse(scale, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out k) || k < 0.5 || k > 4) k = 1;
+            var first = MonitorBoard.Bare(new ToolState { Tool = "draw", WriteTool = "draw", Ink = "yellow" });
+            first.Cover(new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1040), Scale = 1 });
+            first.Stage.SetBoard("green");
+            first.Stage.AddStamp("diem10", new PointF(400, 300));
+            first.Zoom.In(new PointF(960, 540));
+            var second = MonitorBoard.Bare(new ToolState { Tool = "mouse", Ink = "red" });
+            second.Cover(new ScreenInfo { Bounds = new RECT(1920, 0, 3840, 1080), Work = new RECT(1920, 0, 3840, 1080), Scale = 1 });
+            var pictures = new List<Bitmap>();
+            try
+            {
+                foreach (var b in new[] { first, second })
+                {
+                    var board = b;
+                    var bar = new Toolbar { MainButtons = () => MainButtons(board), ChoiceButtons = id => ChoiceButtons(board, id) };
+                    pictures.Add(bar.Picture(k, null));
+                }
+                int gap = (int)Math.Round(16 * k), w = pictures.Max(p => p.Width), h = pictures.Sum(p => p.Height) + gap * (pictures.Count - 1);
+                using (var all = new Bitmap(w, h))
+                {
+                    using (var g = Graphics.FromImage(all))
+                    {
+                        g.Clear(Color.FromArgb(58, 64, 72));
+                        int y = 0;
+                        foreach (var p in pictures) { g.DrawImage(p, (w - p.Width) / 2, y, p.Width, p.Height); y += p.Height + gap; }
+                    }
+                    all.Save(path, ImageFormat.Png);
+                }
+            }
+            finally { foreach (var p in pictures) p.Dispose(); }
         }
 
         /// <summary>

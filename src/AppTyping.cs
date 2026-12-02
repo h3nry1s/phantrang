@@ -29,10 +29,19 @@ namespace PhanTrang
                 was.Stage.StopTyping();
             }
             typeBoard = b;
+            // one panel for all monitors (there is one keyboard), drawn for the DPI of the monitor typed on
+            var tw = TypeWork;
+            double size = Settings.TypePanelSize, scale = Math.Min(TypeScale * size, (tw.Width - 16) / (double)TypePanel.PanelW);   // never wider than the screen
+            if (typePanel != null && !typePanel.IsDisposed && Math.Abs(scale - typePanelScale) > 0.01 && typePanel.Typed.Length == 0)
+            {
+                typePanel.Hide();
+                typePanel.Dispose();
+                typePanel = null;
+            }
             if (typePanel == null || typePanel.IsDisposed)
             {
-                double size = Settings.TypePanelSize;
-                typePanel = new TypePanel(Math.Min(screenScale * size, (work.Width - 16) / (double)TypePanel.PanelW), size);   // never wider than the screen
+                typePanelScale = scale;
+                typePanel = new TypePanel(scale, size);
                 typePanel.TextTyped += text => TypeBoard.Stage.ShowTyping(text, Settings.TextFont, TypingPx);
                 typePanel.LookChanged += () => TypeBoard.Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
                 typePanel.Commit += () => { TypeBoard.Stage.CommitTyping(); typePanel.ClearText(); Refresh(); };
@@ -51,16 +60,23 @@ namespace PhanTrang
             // the panel keeps clear of the line being typed, where it shows on screen
             var caret = st.ToScreen(st.Caret);
             int caretTop = b.Monitor.Top + (int)caret.Y;
-            typePanel.Open(work, toolbar.ScreenTop, toolbar.ScreenBottom, caretTop, caretTop + (int)(TypingScreenPx * 1.3f));
+            typePanel.Open(tw, b.Bar.ScreenTop, b.Bar.ScreenBottom, caretTop, caretTop + (int)(TypingScreenPx * 1.3f));   // on that board's monitor, clear of its bar
             UpdateInput();
             Frame();
         }
 
+        double typePanelScale;
+
+        /// <summary>The work area of the monitor typed on (the typing panel stays inside it; its place is kept as fractions of it).</summary>
+        RECT TypeWork { get { var w = TypeBoard.Screen.Work; return w.Width > 0 && w.Height > 0 ? w : work; } }
+        double TypeScale { get { var s = TypeBoard.Screen.Scale; return s > 0 ? s : screenScale; } }
+
         void RememberTypePanelPlace()
         {
-            if (typePanel == null || typePanel.IsDisposed || work.Width <= 0 || work.Height <= 0) return;
-            Settings.TypePanelX = Math.Max(0, (typePanel.Left - work.Left) / (double)work.Width);
-            Settings.TypePanelY = Math.Max(0, (typePanel.Top - work.Top) / (double)work.Height);
+            var w = TypeWork;
+            if (typePanel == null || typePanel.IsDisposed || w.Width <= 0 || w.Height <= 0) return;
+            Settings.TypePanelX = Math.Max(0, (typePanel.Left - w.Left) / (double)w.Width);
+            Settings.TypePanelY = Math.Max(0, (typePanel.Top - w.Top) / (double)w.Height);
         }
 
         /// <summary>Builds the typing panel again at the size now chosen, keeping what was typed.</summary>
@@ -104,14 +120,17 @@ namespace PhanTrang
         /// Shows a dialog above the board. Meanwhile the Windows pointer is back and clicks are not captured.
         /// The invisible owner keeps the dialog on the monitor in use and above the topmost ink layers.
         /// </summary>
-        T OverBoard<T>(Func<IWin32Window, T> show)
+        T OverBoard<T>(Func<IWin32Window, T> show) { return OverBoard(show, work); }
+
+        /// <summary>A dialog over the board, on the monitor of the work area 'area'.</summary>
+        T OverBoard<T>(Func<IWin32Window, T> show, RECT area)
         {
             dialogOpen = true;
             UpdateInput();
             if (on) Frame();
             using (var owner = new Form { ShowInTaskbar = false, TopMost = true, FormBorderStyle = FormBorderStyle.None, Size = new Size(1, 1), StartPosition = FormStartPosition.Manual, Opacity = 0 })
             {
-                owner.Location = new Point(work.Left + work.Width / 2, work.Top + work.Height / 4);
+                owner.Location = new Point(area.Left + area.Width / 2, area.Top + area.Height / 4);
                 owner.Show();
                 try { return show(owner); }
                 finally
@@ -131,14 +150,21 @@ namespace PhanTrang
 
         void MinimizeSettings() { if (settingsWin != null && !settingsWin.IsDisposed) settingsWin.WindowState = FormWindowState.Minimized; }
 
-        /// <summary>Picks a picture; it then follows the pointer on the board until the teacher clicks where it goes.</summary>
-        public void AddImage()
+        /// <summary>Picks a picture for the main board (Cài đặt, the tray).</summary>
+        public void AddImage() { AddImage(null); }
+
+        /// <summary>
+        /// Picks a picture for board 'b' (the board of the bar where «Ảnh» was pressed; null: the main one); it then
+        /// follows the pointer on that board until the teacher clicks where it goes.
+        /// </summary>
+        void AddImage(MonitorBoard b)
         {
+            var area = b != null && b.Screen.Work.Width > 0 ? b.Screen.Work : work;
             string path = OverBoard(o =>
             {
                 using (var d = new OpenFileDialog { Filter = "Ảnh (*.png; *.jpg; *.jpeg; *.bmp; *.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif", Title = "Thêm ảnh vào trang", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) })
                     return d.ShowDialog(o) == DialogResult.OK ? d.FileName : null;
-            });
+            }, area);
             if (path == null) return;
             PictureMark picture;
             try
@@ -151,12 +177,14 @@ namespace PhanTrang
             MinimizeSettings();
             if (!on) TurnOn();
             if (!on) return;
-            if (!Stage.Book.OnBoard) SetBoard(Stage.Book.PageBoard ?? Settings.BoardKind);   // pictures go on the board only
-            CloseTyping();
+            if (b == null || !boards.All.Contains(b)) b = Main;
+            var st = b.Stage;
+            if (!st.Book.OnBoard) SetBoard(b, st.Book.PageBoard ?? Settings.BoardKind);   // pictures go on the board only
+            if (b == TypeBoard) CloseTyping();
             Usage.Count("image.add");
-            Stage.Pictures.Begin(picture, Stage.ToPage(ToLayer(Win32.CursorPos())));
+            st.Pictures.Begin(picture, st.ToPage(b.ToLayer(Win32.CursorPos())));
             UpdateInput();
-            toolbar.Coach(new[] { new[] { "Bấm", "vào chỗ muốn đặt ảnh" }, new[] { "Esc", "để thôi" } });
+            b.Bar.Coach(new[] { new[] { "Bấm", "vào chỗ muốn đặt ảnh" }, new[] { "Esc", "để thôi" } });
             Refresh();
         }
     }

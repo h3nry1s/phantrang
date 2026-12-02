@@ -198,13 +198,52 @@ namespace PhanTrang
         public ScreenInfo Monitor { get { return monitor; } }
         public bool HasMonitor { get { return hasMonitor; } }
 
-        /// <summary>The saved place if it was saved on this monitor (or before monitors were remembered), else the usual place.</summary>
+        /// <summary>
+        /// The saved place. Pinned (one bar per monitor): this monitor's own place. Otherwise (the single bar): the
+        /// place if it was saved on this monitor (or before monitors were remembered), else the usual place.
+        /// </summary>
         void LoadShift()
         {
-            bool mine = BarPlace.SavedOn(Settings.ToolbarScreen, monitor.Bounds);
-            shiftX = mine ? (int)Math.Round(Settings.ToolbarShiftX * work.Width) : 0;
-            shiftY = mine ? (int)Math.Round(Settings.ToolbarShiftY * work.Height) : 0;
+            double fx, fy;
+            if (pinned) Settings.BarShiftOn(BarPlace.Key(monitor.Bounds), out fx, out fy);
+            else
+            {
+                bool mine = BarPlace.SavedOn(Settings.ToolbarScreen, monitor.Bounds);
+                fx = mine ? Settings.ToolbarShiftX : 0;
+                fy = mine ? Settings.ToolbarShiftY : 0;
+            }
+            shiftX = (int)Math.Round(fx * work.Width);
+            shiftY = (int)Math.Round(fy * work.Height);
             shiftLoaded = true;
+        }
+
+        bool pinned;
+
+        /// <summary>Kept on one monitor by the app (<see cref="Pin"/>): one bar per monitor, each held inside its own.</summary>
+        public bool Pinned { get { return pinned; } }
+
+        /// <summary>
+        /// «Mỗi màn hình một thanh»: the bar belongs to monitor 's' (its board's) and stays inside it; dragging moves it
+        /// only within that monitor, and its place is remembered for that monitor. Called every frame; only a change of
+        /// the monitor (area, work area or DPI) lays it out again.
+        /// </summary>
+        public void Pin(ScreenInfo s)
+        {
+            if (dragging) return;
+            bool was = pinned;
+            pinned = true;
+            if (was && buf != null && shiftLoaded && hasMonitor && BarPlace.Same(s, monitor)) return;
+            Use(s);
+            LoadShift();
+            Rebuild();
+        }
+
+        /// <summary>Back to the single bar that goes wherever it is dropped (<see cref="Follow"/>).</summary>
+        public void Unpin()
+        {
+            if (!pinned) return;
+            pinned = false;
+            shiftLoaded = false;
         }
 
         /// <summary>A press on the grip or on an empty part of the bar starts moving it.</summary>
@@ -229,7 +268,8 @@ namespace PhanTrang
             int dx = p.X - dragFrom.X, dy = p.Y - dragFrom.Y;
             if (!dragMoved && dx * dx + dy * dy < 9) return;
             // held inside the monitor under the mouse, so the bar crosses to the next monitor together with the mouse
-            var under = Win32.ScreenAt(p.X, p.Y).Work;
+            // (a pinned bar stays inside its own monitor)
+            var under = BarPlace.DragArea(pinned, monitor, pinned ? monitor : Win32.ScreenAt(p.X, p.Y));
             var v = Visible;
             dragX = BarPlace.Clamp(dragBaseX + dx, under.Left, under.Right, v.Left, v.Right);
             dragY = BarPlace.Clamp(dragBaseY + dy, under.Top, under.Bottom, v.Top, v.Bottom);
@@ -246,7 +286,7 @@ namespace PhanTrang
             if (!dragMoved || buf == null) return;
             // dropped: the bar now belongs to the monitor under the mouse (redrawn for its DPI if that differs)
             var p = Win32.CursorPos();
-            var target = Win32.ScreenAt(p.X, p.Y);
+            var target = pinned ? monitor : Win32.ScreenAt(p.X, p.Y);   // a pinned bar never changes monitor
             int x = dragX, y = dragY;
             if (!BarPlace.Same(target, monitor))
             {
@@ -260,9 +300,14 @@ namespace PhanTrang
             shiftY = y - HomeTop;
             shiftX = Left - HomeLeft;   // held in by the edges of the work area
             shiftY = Top - HomeTop;
-            Settings.ToolbarScreen = BarPlace.Key(monitor.Bounds);
-            Settings.ToolbarShiftX = BarPlace.Ratio(shiftX, work.Width);
-            Settings.ToolbarShiftY = Math.Min(0, BarPlace.Ratio(shiftY, work.Height));
+            double fx = BarPlace.Ratio(shiftX, work.Width), fy = Math.Min(0, BarPlace.Ratio(shiftY, work.Height));
+            if (pinned) Settings.SetBarShiftOn(BarPlace.Key(monitor.Bounds), fx, fy);
+            else
+            {
+                Settings.ToolbarScreen = BarPlace.Key(monitor.Bounds);
+                Settings.ToolbarShiftX = fx;
+                Settings.ToolbarShiftY = fy;
+            }
             if (onScreen) Present();
         }
 
@@ -321,7 +366,7 @@ namespace PhanTrang
         /// </summary>
         public void Follow(ScreenInfo mouseScreen)
         {
-            if (dragging) return;
+            if (dragging || pinned) return;   // a pinned bar stays where the app put it
             RECT saved;
             ScreenInfo s;
             if (hasMonitor) s = BarPlace.Find(monitor.Bounds, Win32.ScreenAt);
@@ -1153,6 +1198,38 @@ namespace PhanTrang
         public static bool Same(ScreenInfo a, ScreenInfo b)
         {
             return a.Bounds.SameAs(b.Bounds) && a.Work.SameAs(b.Work) && Math.Abs(a.Scale - b.Scale) < 0.01;
+        }
+
+        /// <summary>
+        /// Where a dragged bar is held: a pinned bar (one per monitor) inside the work area of its own monitor, the
+        /// single bar inside the monitor under the mouse (so it can cross to another monitor with the mouse).
+        /// </summary>
+        public static RECT DragArea(bool pinned, ScreenInfo own, ScreenInfo underMouse) { return pinned ? own.Work : underMouse.Work; }
+
+        /// <summary>
+        /// Where the typing panel of 'size' goes inside the work area 'work' of the monitor typed on: at the place kept
+        /// as fractions of it (fx, fy ≥ 0), else beside the bar of that monitor ('gap' away), on the other half when it
+        /// would cover the line being written ('edge' from the screen edge). Always wholly inside 'work'.
+        /// </summary>
+        public static Point TypingPanel(RECT work, Size size, double fx, double fy, int toolbarTop, int toolbarBottom, int caretTop, int caretBottom, int gap, int edge)
+        {
+            int x, y, w = size.Width, h = size.Height;
+            if (fx >= 0 && fy >= 0)
+            {
+                x = work.Left + (int)Math.Round(fx * work.Width);
+                y = work.Top + (int)Math.Round(fy * work.Height);
+            }
+            else
+            {
+                int middle = work.Top + work.Height / 2;
+                x = work.Left + Math.Max(0, (work.Width - w) / 2);
+                y = toolbarTop > middle ? toolbarTop - h - gap : toolbarBottom + gap;
+                if (caretBottom > y && caretTop < y + h)
+                    y = y + h / 2 > middle ? work.Top + edge : work.Bottom - h - edge;
+            }
+            x = Math.Max(work.Left, Math.Min(x, work.Right - w));
+            y = Math.Max(work.Top, Math.Min(y, work.Bottom - h));
+            return new Point(x, y);
         }
 
         /// <summary>A position that keeps the part [partLo, partHi) of the bar 4 px inside [lo, hi).</summary>

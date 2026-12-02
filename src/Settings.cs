@@ -278,11 +278,78 @@ namespace PhanTrang
         public static string ToolbarScreen { get { return Text("toolbarScreen", ""); } set { Put("toolbarScreen", value ?? "", false); } }
 
         /// <summary>
-        /// Boards and toolbars over several monitors: each (every monitor has its own board and tools) | one (the board
-        /// on the toolbar's monitor only, as before). Stays «one» until every monitor has its own toolbar (YC-040).
+        /// Boards and toolbars over several monitors: each (every monitor has its own toolbar, board and tools, the
+        /// default since YC-040) | one (one toolbar, the board on its monitor only, as in 1.4.0).
         /// </summary>
-        public static string ToolbarScreens { get { return OneOf("toolbarScreens", "one", new[] { "each", "one" }); } set { Put("toolbarScreens", value); } }
+        public static string ToolbarScreens { get { return OneOf("toolbarScreens", "each", new[] { "each", "one" }); } set { Put("toolbarScreens", value); } }
         public static bool EachScreen { get { return ToolbarScreens == "each"; } }
+
+        const string BarPlacePrefix = "toolbar.", ScreenToolPrefix = "screenTool.";
+
+        /// <summary>
+        /// Where the teacher dragged the toolbar of one monitor («each» mode), keyed by the monitor's area
+        /// (<see cref="BarPlace.Key"/>): the shift from its usual place in fractions of the work area, like
+        /// <see cref="ToolbarShiftX"/>/<see cref="ToolbarShiftY"/>. False (and 0, 0) when nothing was saved for it.
+        /// </summary>
+        public static bool BarShiftOn(string screenKey, out double x, out double y)
+        {
+            x = y = 0;
+            string v = Text(BarPlacePrefix + screenKey, null);
+            if (v == null) return false;
+            var parts = v.Split(',');
+            double a, b;
+            if (parts.Length != 2
+                || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out a) || double.IsNaN(a)
+                || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out b) || double.IsNaN(b)) return false;
+            x = Math.Max(-1, Math.Min(1, a));
+            y = Math.Max(-1, Math.Min(0, b));
+            return true;
+        }
+
+        static string ShiftText(double x, double y)
+        {
+            return x.ToString("0.####", CultureInfo.InvariantCulture) + "," + y.ToString("0.####", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Remembers the toolbar's place on one monitor (written without announcing: nothing to rebuild).</summary>
+        public static void SetBarShiftOn(string screenKey, double x, double y) { Put(BarPlacePrefix + screenKey, ShiftText(x, y), false); }
+
+        /// <summary>
+        /// Once («toolbarPlaceMoved»): the place the single toolbar had (toolbarScreen/X/Y) becomes the place of the
+        /// toolbar of that monitor (of the main one, 'mainKey', for settings from before monitors were remembered), so a
+        /// bar the teacher had moved stays where it was. A monitor that already has its own place keeps it. The old
+        /// keys stay for the «one» mode.
+        /// </summary>
+        public static void MoveOldBarPlace(string mainKey)
+        {
+            if (Flag("toolbarPlaceMoved", false)) return;
+            store["toolbarPlaceMoved"] = "1";
+            if (store.ContainsKey("toolbarX") || store.ContainsKey("toolbarY"))
+            {
+                RECT r;
+                string key = BarPlace.TryParse(ToolbarScreen, out r) ? BarPlace.Key(r) : mainKey;
+                if (!string.IsNullOrEmpty(key) && !store.ContainsKey(BarPlacePrefix + key)) store[BarPlacePrefix + key] = ShiftText(ToolbarShiftX, ToolbarShiftY);
+            }
+            Write();
+        }
+
+        static readonly string[] ToolIds = { "mouse", "pointer", "type", "shape", "stamp", "draw", "vanish", "hl", "eraser", "image" };
+
+        /// <summary>
+        /// The tool last in hand on one monitor («each» mode; owner 02/12: each monitor keeps its own mode, so a laptop
+        /// left in Chuột under Presenter View starts in Chuột next time). Null when that monitor has none yet.
+        /// </summary>
+        public static string ScreenTool(string screenKey)
+        {
+            string v = Text(ScreenToolPrefix + screenKey, null);
+            return v != null && ToolIds.Contains(v) ? v : null;
+        }
+
+        /// <summary>Remembers the tool of one monitor (not announced: the board already has it).</summary>
+        public static void SetScreenTool(string screenKey, string tool)
+        {
+            if (tool != null && ToolIds.Contains(tool)) Put(ScreenToolPrefix + screenKey, tool, false);
+        }
 
         /// <summary>
         /// The «Lớp học» panel (YC-031): open, or folded into its slim tab (the default, so nothing covers the slide until
@@ -336,6 +403,7 @@ namespace PhanTrang
         public static void ResetPlaces()
         {
             foreach (var key in new[] { "toolbarX", "toolbarY", "toolbarScreen", "typeX", "typeY", "typeSize" }) store.Remove(key);
+            foreach (var key in store.Keys.Where(k => k.StartsWith(BarPlacePrefix, StringComparison.Ordinal)).ToList()) store.Remove(key);   // every monitor's bar
             Write();
             if (Changed != null) Changed();
         }

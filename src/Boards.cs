@@ -19,6 +19,8 @@ namespace PhanTrang
         public string Ink = "red", PenWidth = "medium", ShapeKind = "arrow", StampKind = "diem10", Pointer = "chalk";
         /// <summary>What the hand («Kéo trang») gives back. Not saved.</summary>
         public string ToolBeforePan;
+        /// <summary>The pen the «Vẽ tay» button shows when none is in hand: the last one used on this board in this run (null: none yet). Not saved.</summary>
+        public string PenKind;
 
         public bool MouseMode { get { return Tool == "mouse"; } }
         public Color InkColor { get { return Catalog.InkColorOf(Ink); } }
@@ -88,6 +90,13 @@ namespace PhanTrang
         /// <summary>Where the press began, and where the hand last held the page (layer coordinates).</summary>
         public PointF PressedAt, PanAt;
 
+        /// <summary>This monitor's toolbar (YC-040: every board has its own); null for a board made by <see cref="Bare"/> until one is given.</summary>
+        public Toolbar Bar;
+        /// <summary>Its toolbar is folded (Thu gọn): only the modes and the switch.</summary>
+        public bool Collapsed;
+        /// <summary>Its toolbar stays fully shown until this time (just switched on, the screen just frozen…).</summary>
+        public double ShowBarUntil;
+
         /// <summary>The monitor it covers now: its area, work area and DPI scale.</summary>
         public ScreenInfo Screen { get; private set; }
 
@@ -145,6 +154,48 @@ namespace PhanTrang
         /// put down or the screen is frozen (a still picture hides what is below).
         /// </summary>
         public bool Captures { get { return !Tools.MouseMode || Stage.Pictures.Placing || Stage.Book.Frozen != null; } }
+
+        /// <summary>Typed text size on this monitor's screen: a share of its height (a 4K monitor writes twice as tall in pixels as a 1080p one).</summary>
+        public float TypingScreenPx { get { var m = Monitor; return (float)(Catalog.TextSizeFraction * (m.Height > 0 ? m.Height : 1080)); } }
+
+        /// <summary>
+        /// What Esc does with the mouse on this board, one level back at a time: "cancel" (a picture being put down),
+        /// "unchoose" (a chosen picture), "choices" (an open row of choices on a bar), "unfreeze" (the frozen screen),
+        /// then "off": with nothing left to step back, the whole of Phấn Trắng switches off (owner 02/12).
+        /// </summary>
+        public string EscapeStep(bool choicesOpen)
+        {
+            var st = Stage;
+            if (st.Pictures.Placing) return "cancel";
+            if (st.Pictures.Chosen != null) return "unchoose";
+            if (choicesOpen) return "choices";
+            if (st.Book.Frozen != null) return "unfreeze";
+            return "off";
+        }
+
+        /// <summary>
+        /// Takes a still picture of this monitor only (<see cref="ScreenCapture.Grab"/>) and shows it in place of the
+        /// live screen. The caller hides its own windows on this monitor first. True when the screen is frozen now.
+        /// </summary>
+        public bool TakeStill()
+        {
+            var s = Stage;
+            if (s.Book.Frozen != null) return true;
+            if (s.Book.OnBoard || LeftHeld) return false;
+            s.EndAll();
+            Bitmap shot = null;
+            try
+            {
+                shot = ScreenCapture.Grab(Monitor);
+                if (shot != null) s.Freeze(shot);
+            }
+            catch (Exception e)
+            {
+                Log.Write("chụp màn hình để phóng không được: " + e.Message);
+                if (shot != null && s.Book.Frozen == null) shot.Dispose();
+            }
+            return s.Book.Frozen != null;
+        }
 
         /// <summary>Pushes this board's colour, width and pointer look into its Stage.</summary>
         public void ApplyTools()
@@ -350,6 +401,27 @@ namespace PhanTrang
             int main = each ? IndexAt(places, bar.Bounds.Left + bar.Bounds.Width / 2, bar.Bounds.Top + bar.Bounds.Height / 2) : 0;
             Main = next[main >= 0 ? main : 0];
             return ch;
+        }
+
+        /// <summary>The board in use on exactly the monitor area 'monitor', or null.</summary>
+        public MonitorBoard On(RECT monitor)
+        {
+            foreach (var b in shown) if (b.Monitor.SameAs(monitor)) return b;
+            return null;
+        }
+
+        /// <summary>
+        /// The board whose bar the one «Lớp học» panel keeps clear of: the board on the monitor the panel was dragged to
+        /// ('panelScreen', a <see cref="BarPlace.Key"/>; 'at' as <see cref="Win32.ScreenAt"/>). Null when the panel
+        /// has no monitor of its own or that monitor has no board: it then goes with the main board's bar.
+        /// </summary>
+        public MonitorBoard PanelBoard(string panelScreen, Func<int, int, ScreenInfo> at)
+        {
+            RECT saved;
+            if (at == null || !BarPlace.TryParse(panelScreen, out saved)) return null;
+            int cx = saved.Left + saved.Width / 2, cy = saved.Top + saved.Height / 2;
+            var s = at(cx, cy);
+            return s.Bounds.Contains(cx, cy) ? On(s.Bounds) : null;
         }
 
         /// <summary>The board on the monitor under (x, y), or null (another monitor, without a board).</summary>

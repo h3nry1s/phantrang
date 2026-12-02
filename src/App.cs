@@ -9,11 +9,13 @@ using Microsoft.Win32;
 namespace PhanTrang
 {
     /// <summary>
-    /// The running app: it waits in the tray, and while switched on it covers the toolbar's monitor with the
-    /// see-through layer (other monitors keep the ordinary mouse), shows the toolbar, hides the Windows pointer behind its own, and turns clicks into chalk,
-    /// ink, stamps and text. With «toolbarScreens=each» every monitor has its own board (<see cref="BoardSet"/>), and
-    /// a press goes to the board under it, with that board's tools. This part holds the on/off switch, the frame loop
-    /// and the mouse handling; the toolbar, typing, pictures and tray live in the other TeacherApp files.
+    /// The running app: it waits in the tray, and while switched on it covers the monitors with see-through layers,
+    /// shows the toolbars, hides the Windows pointer behind its own, and turns clicks into chalk, ink, stamps and text.
+    /// «Mỗi màn hình một thanh» (toolbarScreens=each, the default since YC-040): every monitor found when switched on
+    /// has its own board and its own toolbar (<see cref="BoardSet"/>, <see cref="MonitorBoard.Bar"/>); a press goes to
+    /// the board under it, a press on a bar to that bar's board. «Chỉ một màn hình» (one): a single bar, and the board on
+    /// its monitor, as in 1.4.0. This part holds the on/off switch, the frame loop and the mouse handling; the toolbars,
+    /// typing, pictures and tray live in the other TeacherApp files.
     /// </summary>
     sealed partial class TeacherApp : ApplicationContext
     {
@@ -21,7 +23,6 @@ namespace PhanTrang
 
         readonly Control ui = new Control();          // a handle on the UI thread to post work to
         readonly BoardSet boards;
-        readonly Toolbar toolbar = new Toolbar();
         readonly ClassPanel panel = new ClassPanel();  // «Lớp học» at the screen side (YC-031)
         readonly ClickGate gate = new ClickGate();
         readonly HotKeyWindow hotKeys = new HotKeyWindow();
@@ -35,7 +36,7 @@ namespace PhanTrang
 
         bool on;                                       // switched on
         bool shortcutsPaused, escBound, editBound;
-        bool menuOpen, dialogOpen, collapsed, windowsPointer;
+        bool menuOpen, dialogOpen, windowsPointer;
         bool rightHeld;
         bool pinchCoached;                             // the two-finger hint was considered this run
         List<ScreenInfo> screensNow;                   // the monitors when switched on, in the «each» mode
@@ -44,7 +45,7 @@ namespace PhanTrang
         MonitorBoard geoBoard;                         // the board a line along a ruler is drawn on
         int settingsApplied;
         readonly Dictionary<string, double> lastCounted = new Dictionary<string, double>();
-        double lastFrame, lastMoved, showBarUntil, lastZoneScan = -1, lastRaise, quietUntil, lastGateCheck;
+        double lastFrame, lastMoved, lastZoneScan = -1, lastRaise, quietUntil, lastGateCheck;
         int lastX = int.MinValue, lastY;
         int movePosted, gateRestarts;
         double lastGateLog = -1000;
@@ -54,17 +55,18 @@ namespace PhanTrang
 
         public event Action ActiveChanged;
         public bool IsActive { get { return on; } }
-        /// <summary>The board the toolbar works on (the only one in the «one» mode).</summary>
+        /// <summary>
+        /// The main board: the only one in the «one» mode (on the bar's monitor); in the «each» mode the one on the main
+        /// monitor. The tray menu, the dialogs and the «Lớp học» panel go with it.
+        /// </summary>
         MonitorBoard Main { get { return boards.Main; } }
-        /// <summary>The toolbar's board's Stage.</summary>
+        /// <summary>The main board's Stage.</summary>
         Stage Stage { get { return Main.Stage; } }
-        /// <summary>The toolbar's board's zoom.</summary>
-        ZoomControl zoom { get { return Main.Zoom; } }
-        /// <summary>The board under the mouse, or else the toolbar's: where the global shortcuts act.</summary>
+        /// <summary>The board under the mouse, or else the main one: where the global shortcuts act.</summary>
         MonitorBoard UnderMouse { get { var p = Win32.CursorPos(); return boards.At(p.X, p.Y) ?? Main; } }
         static double Now { get { return Clock.Now; } }
-        /// <summary>Typed text size on screen.</summary>
-        float TypingScreenPx { get { var m = TypeBoard.Monitor; return (float)(Catalog.TextSizeFraction * (m.Height > 0 ? m.Height : 1080)); } }
+        /// <summary>Typed text size on the screen of the board being typed on.</summary>
+        float TypingScreenPx { get { return TypeBoard.TypingScreenPx; } }
         /// <summary>Typed text size on the page: the usual screen size, so smaller on the page while zoomed in.</summary>
         float TypingPx { get { return TypingScreenPx * TypeBoard.Stage.NewMarkScale; } }
 
@@ -83,9 +85,6 @@ namespace PhanTrang
             geo.StrokeEnd = () => { var b = geoBoard; geoBoard = null; if (!on || b == null) return; b.Stage.EndAll(); Refresh(); };
             geo.Changed += () => { RefreshClassUi(); if (on) Frame(); };
 
-            toolbar.MainButtons = MainButtons;
-            toolbar.ChoiceButtons = ChoiceButtons;
-            toolbar.Pressed = OnToolbar;
             panel.State = PanelNow;
             panel.Pressed = OnPanel;
             ClassSwitcher.OverBoard = show => OverBoard(show);   // «Lớp mới…» of the class menus, over a paused board (YC-029)
@@ -123,10 +122,11 @@ namespace PhanTrang
 
         // ---- settings & shortcuts ----
 
-        /// <summary>A new board: its own layer, starting from the tools saved last time.</summary>
+        /// <summary>A new board: its own layer and its own toolbar, starting from the tools saved last time.</summary>
         MonitorBoard NewBoard()
         {
             var b = new MonitorBoard(new ScreenLayer(), ToolState.FromSettings());
+            GiveBar(b);
             b.Gesture += OnTouch;
             ApplyBoard(b);
             return b;
@@ -144,9 +144,8 @@ namespace PhanTrang
             if (ts.Typing && typePanel != null) ts.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
             if (typePanel != null) typePanel.Refresh2();
             if (typePanel != null && !typePanel.IsDisposed && Math.Abs(typePanel.SizeSetting - Settings.TypePanelSize) > 0.001) Post(RebuildTypePanel);
-            toolbar.Rebuild();
+            foreach (var b in boards.All) { b.Bar.Rebuild(); b.Bar.ReloadPlace(); }
             if (panel.Active) panel.Rebuild();   // its size follows the toolbar's
-            toolbar.ReloadPlace();
             gate.BypassKey = Settings.InteractVk;
             UpdateQuickButton();
             if (on) { UpdateInput(); Frame(); }
@@ -167,16 +166,18 @@ namespace PhanTrang
         /// <summary>
         /// Changes a board's tools and saves them as the choice for next time (and for boards that start later).
         /// When nothing new was saved (another board had saved the same), the board is still brought up to date.
+        /// In the «each» mode the tool is also remembered for that monitor (owner 02/12: each monitor keeps its mode).
         /// </summary>
         void Keep(MonitorBoard b, Action<ToolState> change)
         {
             change(b.Tools);
+            if (boards.Each && b.Monitor.Width > 0) Settings.SetScreenTool(b.Key, b.Tools.Tool == "pan" ? b.Tools.ToolBeforePan : b.Tools.Tool);
             int before = settingsApplied;
             var was = savingFrom;
             savingFrom = b;
             try { b.Tools.SaveAsDefault(); }
             finally { savingFrom = was; }
-            if (settingsApplied == before) { ApplyBoard(b); toolbar.Rebuild(); }
+            if (settingsApplied == before) { ApplyBoard(b); b.Bar.Rebuild(); }
         }
 
         void UpdateQuickButton() { if (!on && Settings.QuickButton) quick.Show(); else quick.Hide(); }
@@ -212,12 +213,16 @@ namespace PhanTrang
                 case Shortcut.Undo: st.Undo(); Refresh(); break;
                 case Shortcut.Redo: st.Redo(); Refresh(); break;
                 case Shortcut.Escape:
-                    // Esc steps back one level: placing a picture, a chosen picture, open choices, then off
-                    if (st.Pictures.Placing) { st.Pictures.Cancel(); UpdateInput(); Frame(); }
-                    else if (st.Pictures.Chosen != null) { st.Pictures.Choose(null); Refresh(); }
-                    else if (toolbar.ChoicesOpen) toolbar.CloseChoices();
-                    else if (st.Book.Frozen != null) ExitFreeze(b);   // a frozen screen first goes back to the live one
-                    else TurnOff();
+                    // Esc steps back one level on the board under the mouse: placing a picture, a chosen picture, a
+                    // row of choices open on any bar, the frozen screen; then the whole app switches off
+                    switch (b.EscapeStep(boards.All.Any(x => x.Bar.ChoicesOpen)))
+                    {
+                        case "cancel": st.Pictures.Cancel(); UpdateInput(); Frame(); break;
+                        case "unchoose": st.Pictures.Choose(null); Refresh(); break;
+                        case "choices": CloseChoices(); break;
+                        case "unfreeze": ExitFreeze(b); break;
+                        default: TurnOff(); break;
+                    }
                     break;
             }
         }
@@ -281,7 +286,7 @@ namespace PhanTrang
         void Refresh()
         {
             FollowPage();
-            toolbar.Rebuild();
+            RebuildBars();
             if (on) Frame();
         }
 
@@ -303,24 +308,40 @@ namespace PhanTrang
             }
             Usage.Count("on");
             on = true;
-            screensNow = Settings.EachScreen ? Win32.Screens() : null;   // the monitors now, for the «each» mode
-            // switching on means: show the chalk (and the page starts at 100 %)
-            if (Main.Tools.MouseMode || Main.Tools.Tool == "pan") Keep(Main, t => t.Tool = "pointer");
+            // the monitors now, for the «each» mode (read only here: cắm/tháo màn while on is YC-043)
+            screensNow = Settings.EachScreen ? Win32.Screens() : null;
             windowsPointer = false;
-            // the board goes on the toolbar's monitor (the one it was last dropped on), not wherever the mouse is;
-            // in the «each» mode every monitor has one
-            var mouseScreen = Win32.ScreenAtCursor();
-            toolbar.Follow(mouseScreen);
-            Place(BoardScreen.Choose(toolbar.HasMonitor, toolbar.Monitor, mouseScreen));
+            if (screensNow != null)
+            {
+                // every monitor has its own bar and board; each bar's place and each monitor's mode were kept for that monitor
+                Settings.MoveOldBarPlace(BarPlace.Key(screensNow[0].Bounds));
+                Place(screensNow[0]);
+                foreach (var b in boards.All)
+                {
+                    var t = Settings.ScreenTool(b.Key);
+                    if (t != null && t != b.Tools.Tool) { b.Tools.Tool = t; if (BarPress.WritingTools.Contains(t)) b.Tools.WriteTool = t; }
+                }
+            }
+            else
+            {
+                // the board goes on the toolbar's monitor (the one it was last dropped on), not wherever the mouse is
+                var mouseScreen = Win32.ScreenAtCursor();
+                Main.Bar.Unpin();
+                Main.Bar.Follow(mouseScreen);
+                Place(BoardScreen.Choose(Main.Bar.HasMonitor, Main.Bar.Monitor, mouseScreen));
+            }
+            // switching on means: show the chalk (and the page starts at 100 %); a monitor left in Chuột stays so,
+            // unless every one is (then the main one shows the chalk, as with one monitor)
+            foreach (var b in boards.All) if (b.Tools.Tool == "pan") Keep(b, t => t.Tool = "pointer");
+            if (boards.All.All(b => b.Tools.MouseMode)) Keep(Main, t => t.Tool = "pointer");
+            foreach (var b in boards.All) b.Stage.Look.Hidden = false;
+            ApplySettings();
             foreach (var b in boards.All)
             {
-                if (b != Main && (b.Tools.MouseMode || b.Tools.Tool == "pan")) Keep(b, t => t.Tool = "pointer");
-                b.Stage.Look.Hidden = false;
+                b.Show();
+                b.Bar.Show();
+                b.ShowBarUntil = Now + 3;
             }
-            ApplySettings();
-            foreach (var b in boards.All) b.Show();
-            toolbar.Show();
-            showBarUntil = Now + 3;
             BlankCursor.Apply();
             UpdateInput();
             Win32.timeBeginPeriod(1);
@@ -360,8 +381,8 @@ namespace PhanTrang
                 b.Stage.ClearScreen();
                 b.Stage.SetBoard("none");
                 b.Hide();
+                b.Bar.Hide();
             }
-            toolbar.Hide();
             panel.Hide();
             geo.HideAll();
             BlankCursor.Lift();
@@ -423,7 +444,8 @@ namespace PhanTrang
 
         /// <summary>
         /// Takes a still picture of the board's monitor and shows it in place of the live screen (the zoom then works
-        /// on it like on a board page). Our own windows are hidden for the moment of the picture. True when frozen.
+        /// on it like on a board page). Only that monitor is taken: its layer and its bar (and the «Lớp học» panel when it
+        /// is there) are hidden for the moment of the picture. True when frozen.
         /// </summary>
         bool FreezeScreen(MonitorBoard b)
         {
@@ -432,28 +454,22 @@ namespace PhanTrang
             if (!on || s.Book.OnBoard || b.LeftHeld) return false;
             s.EndAll();
             var m = b.Monitor;
-            Bitmap shot = null;
             b.Hide();
-            toolbar.Hide();
-            bool panelShown = panel.Active;
-            panel.Hide();   // not in the picture
+            b.Bar.Hide();
+            var pb = panel.ScreenBox;
+            bool panelHere = panel.Active && !pb.IsEmpty && pb.IntersectsWith(new Rectangle(m.Left, m.Top, m.Width, m.Height));
+            if (panelHere) panel.Hide();   // not in the picture
             try
             {
                 ScreenCapture.Settle();
-                shot = ScreenCapture.Grab(m);
-                if (shot != null) s.Freeze(shot);
-            }
-            catch (Exception e)
-            {
-                Log.Write("chụp màn hình để phóng không được: " + e.Message);
-                if (shot != null && s.Book.Frozen == null) shot.Dispose();
+                b.TakeStill();
             }
             finally
             {
                 b.Show();
-                toolbar.Show();
-                if (panelShown) panel.Show();
-                showBarUntil = Math.Max(showBarUntil, Now + 1.5);
+                b.Bar.Show();
+                if (panelHere) panel.Show();
+                b.ShowBarUntil = Math.Max(b.ShowBarUntil, Now + 1.5);
             }
             if (s.Book.Frozen == null) return false;
             Usage.Count("zoom.screen");
@@ -461,7 +477,7 @@ namespace PhanTrang
             if (b.Tools.MouseMode) SetTool(b, "pan");   // nothing to click through to on a picture: the mouse moves it instead
             RefreshTyping();
             UpdateInput();
-            toolbar.Coach(new[] { new[] { "Màn hình", "đang đứng hình" }, new[] { "Esc", "để quay lại" } });
+            b.Bar.Coach(new[] { new[] { "Màn hình", "đang đứng hình" }, new[] { "Esc", "để quay lại" } });
             return true;
         }
 
@@ -474,7 +490,7 @@ namespace PhanTrang
             RefreshTyping();
             UpdateInput();
             lastMoved = Now;
-            if (repaint) Refresh(); else toolbar.Rebuild();
+            if (repaint) Refresh(); else b.Bar.Rebuild();
         }
 
         /// <summary>After any change of zoom: the hand goes away at 100 %, a half-typed line takes its new size, the bar its new %.</summary>
@@ -484,7 +500,7 @@ namespace PhanTrang
             if (b.Stage.Book.Frozen != null && !b.Zoom.Zoomed) { ExitFreeze(b); return; }
             if (b.Tools.Tool == "pan" && !b.Zoom.Zoomed) SetTool(b, b.Tools.ToolBeforePan ?? "pointer");
             RefreshTyping();
-            toolbar.Rebuild();
+            b.Bar.Rebuild();
             lastMoved = Now;
         }
 
@@ -493,7 +509,7 @@ namespace PhanTrang
         {
             if (!b.Zoom.Zoomed || b.Stage.Book.Frozen != null || Settings.HintSeen("zoom") >= 3) return;
             Settings.MarkHint("zoom");
-            toolbar.Coach(new[] { new[] { "Giữ Ctrl rồi lăn chuột", "để phóng to, thu nhỏ" }, new[] { "Bấm số %", "để về 100%" } });
+            b.Bar.Coach(new[] { new[] { "Giữ Ctrl rồi lăn chuột", "để phóng to, thu nhỏ" }, new[] { "Bấm số %", "để về 100%" } });
         }
 
         /// <summary>Ctrl + wheel zooms around the mouse; the plain wheel (Shift: sideways) moves a zoomed-in page. On the board under the mouse.</summary>
@@ -532,11 +548,9 @@ namespace PhanTrang
         }
 
         /// <summary>
-        /// − · % · + on the bar: around the middle of the screen; the % goes back to 100 %. On the live screen + freezes
-        /// it first; «Thoát phóng» goes back to the live screen. On the toolbar's board.
+        /// − · % · + on a bar: around the middle of its screen; the % goes back to 100 %. On the live screen + freezes
+        /// it first; «Thoát phóng» goes back to the live screen. On that bar's board.
         /// </summary>
-        void ZoomButton(string arg) { ZoomButton(Main, arg); }
-
         void ZoomButton(MonitorBoard b, string arg)
         {
             if (!on) return;
@@ -578,7 +592,7 @@ namespace PhanTrang
                 pinchCoached = true;
                 if (Settings.HintSeen("pinch") >= 3 || !multi) continue;
                 Settings.MarkHint("pinch");
-                toolbar.Coach(new[] { new[] { "Chụm hai ngón", "để phóng to, thu nhỏ" }, new[] { "Hai ngón kéo", "để dời trang" } });
+                b.Bar.Coach(new[] { new[] { "Chụm hai ngón", "để phóng to, thu nhỏ" }, new[] { "Hai ngón kéo", "để dời trang" } });
             }
         }
 
@@ -596,7 +610,7 @@ namespace PhanTrang
                 b.PinchHold = true;
                 st.DropFreshStroke(Now);
                 st.EndAll();
-                toolbar.Rebuild();
+                b.Bar.Rebuild();
             }
             if (s.Changed && st.Book.Zoomable)
             {
@@ -605,7 +619,7 @@ namespace PhanTrang
                 {
                     CountGesture("zoom.pinch");
                     // a frozen screen pinched back to 100 % stays until the fingers lift, so the pinch is not cut off
-                    if (st.Book.Frozen != null && !b.Zoom.Zoomed) { RefreshTyping(); toolbar.Rebuild(); lastMoved = Now; }
+                    if (st.Book.Frozen != null && !b.Zoom.Zoomed) { RefreshTyping(); b.Bar.Rebuild(); lastMoved = Now; }
                     else Zoomed(b);
                 }
             }
@@ -613,15 +627,13 @@ namespace PhanTrang
             else if (s.Changed || s.Began || s.Ended) Frame();
         }
 
-        /// <summary>A desktop point on the layer of the toolbar's board.</summary>
-        PointF ToLayer(POINT p) { return Main.ToLayer(p); }
         static bool ShiftDown { get { return Win32.KeyDown(Win32.Vk.Shift); } }
 
         /// <summary>A press kept by the gate: it goes to the board under it, with that board's tools.</summary>
         void Pressed(int button, POINT p)
         {
             if (!on) return;
-            toolbar.CloseChoices();
+            CloseChoices();
             var b = boards.At(p.X, p.Y) ?? Main;
             var st = b.Stage;
             st.Look.Press();
@@ -665,7 +677,7 @@ namespace PhanTrang
             {
                 b.PressTool(screen);
                 if (tool == "stamp") Sounds.StampSound();
-                if (tool == "stamp" || tool == "image") toolbar.Rebuild();
+                if (tool == "stamp" || tool == "image") b.Bar.Rebuild();
             }
             Frame();
         }
@@ -673,8 +685,8 @@ namespace PhanTrang
         void Released(int button)
         {
             holdGuard.Released(button);
-            if (button == 0) { toolbar.EndDrag(); foreach (var b in boards.All) b.PinchHold = false; }
-            if (button == 0) { if (boards.Release() != null) toolbar.Rebuild(); }
+            if (button == 0) foreach (var b in boards.All) { b.Bar.EndDrag(); b.PinchHold = false; }
+            if (button == 0) { var ended = boards.Release(); if (ended != null) ended.Bar.Rebuild(); }
             else if (button == 1) rightHeld = false;
             if (boards.Held == null && !rightHeld) foreach (var b in boards.All) b.Stage.Look.Held = false;
             if (on) Frame();
@@ -774,14 +786,21 @@ namespace PhanTrang
         /// <summary>
         /// Puts the boards on their monitors: in the «one» mode the single board on the toolbar's monitor (it moves
         /// only when the bar is dropped on another one, or its monitor was unplugged and the bar went back to the
-        /// main one); in the «each» mode one board per monitor found when switched on. A board that moves first
-        /// ends its press and leaves its frozen screen (the picture belongs to the old monitor).
+        /// main one); in the «each» mode one board per monitor found when switched on ('bar' is then the main
+        /// monitor), each with its bar pinned inside its monitor. A board that moves first ends its press and leaves
+        /// its frozen screen (the picture belongs to the old monitor).
         /// </summary>
         BoardSet.Changes Place(ScreenInfo bar)
         {
             bool each = screensNow != null;
             var ch = boards.Arrange(each ? (IList<ScreenInfo>)screensNow : new[] { bar }, each, bar, LeaveMonitor);
-            foreach (var b in ch.Added) { ApplyBoard(b); if (on) b.Show(); }
+            foreach (var b in ch.Gone) b.Bar.Hide();
+            if (each) foreach (var b in boards.All) b.Bar.Pin(b.Screen);   // the bar follows its board's monitor (its area, work area, DPI)
+            foreach (var b in ch.Added)
+            {
+                ApplyBoard(b);
+                if (on) { b.Show(); b.Bar.Show(); b.ShowBarUntil = Now + 3; }
+            }
             foreach (var b in ch.Moved) b.ApplyTools();   // the eraser's circle follows the new monitor's height
             work = Main.Screen.Work; screenScale = Main.Screen.Scale;
             return ch;
@@ -805,30 +824,34 @@ namespace PhanTrang
             if (!on) return;
             FollowPage();
 
-            // the board stays on the toolbar's monitor: it moves only when the bar is dropped on another one
-            // (or its monitor was unplugged and the bar went back to the main one)
-            var mouseScreen = Win32.ScreenAt(p.X, p.Y);
-            toolbar.Follow(mouseScreen);
-            var placed = Place(BoardScreen.Choose(toolbar.HasMonitor, toolbar.Monitor, mouseScreen));
-            if (placed.Moved.Count > 0)
+            // «one»: the board stays on the toolbar's monitor: it moves only when the bar is dropped on another one
+            // (or its monitor was unplugged and the bar went back to the main one); «each»: the monitors found when
+            // switched on, each bar on its own
+            BoardSet.Changes placed;
+            if (screensNow != null) placed = Place(screensNow[0]);
+            else
             {
-                RefreshTyping();
-                showBarUntil = Math.Max(showBarUntil, now + 1.5);
+                var mouseScreen = Win32.ScreenAt(p.X, p.Y);
+                Main.Bar.Unpin();
+                Main.Bar.Follow(mouseScreen);
+                placed = Place(BoardScreen.Choose(Main.Bar.HasMonitor, Main.Bar.Monitor, mouseScreen));
             }
+            if (placed.Moved.Count > 0) RefreshTyping();
+            foreach (var b in placed.Moved) b.ShowBarUntil = Math.Max(b.ShowBarUntil, now + 1.5);
 
             // off every board the mouse is the ordinary Windows mouse; a line held across its monitor's edge ends there
             var under = boards.At(p.X, p.Y);
             bool offBoard = under == null;
             var ended = boards.LeftOff(p.X, p.Y);
-            if (ended != null) { ended.Stage.Look.Held = false; toolbar.Rebuild(); }
+            if (ended != null) { ended.Stage.Look.Held = false; ended.Bar.Rebuild(); }
             var cur = under ?? Main;   // whose tools decide the pointer
 
             FollowPanel(p);
             var zones = Zones(now, cur.Stage.Book.Frozen != null);
             bool overZone = zones.Any(z => z.Contains(p.X, p.Y));
             if (!overZone && geo.Hit(p.X, p.Y)) overZone = true;   // on a ruler or a protractor: the Windows pointer, to grab it
-            // over the toolbar the Windows pointer comes back, so the chalk never hides the buttons
-            if (toolbar.Revealed && toolbar.ScreenRects.Any(r => r.Contains(p.X, p.Y))) overZone = true;
+            // over a toolbar the Windows pointer comes back, so the chalk never hides the buttons
+            if (boards.All.Any(b => b.Bar.Revealed && b.Bar.ScreenRects.Any(r => r.Contains(p.X, p.Y)))) overZone = true;
             if (panel.ScreenBox.Contains(p.X, p.Y)) overZone = true;   // and over the «Lớp học» panel
 
             bool drawing = boards.All.Any(b => b.Stage.IsDrawing);
@@ -844,15 +867,20 @@ namespace PhanTrang
             // the chalk shows only on the board under the mouse
             foreach (var b in boards.All) b.Stage.Look.Hidden = b != cur || wantWindowsPointer;
 
-            // while a line is being drawn the bar steps back: faint (or gone, if the teacher chose so) and not in the way of the chalk
-            toolbar.Drag();
-            bool barWanted = Settings.ToolbarAlways || toolbar.Dragging || toolbar.Near(p.X, p.Y) || now < showBarUntil;
-            toolbar.Reveal(barWanted && !drawing, barWanted ? Settings.ToolbarDim : 0);
-            bool barMoving = toolbar.Animate(dt);
-            toolbar.Hover(p.X, p.Y);
-
+            // while a line is being drawn on a monitor its bar steps back: faint (or gone, if the teacher chose so) and
+            // not in the way of the chalk; the bars of the other monitors stay as they are
+            bool barMoving = false;
             var holes = new List<RECT>(zones);
-            if (toolbar.Revealed) holes.AddRange(toolbar.ScreenRects);
+            foreach (var b in boards.All)
+            {
+                var bar = b.Bar;
+                bar.Drag();
+                bool barWanted = Settings.ToolbarAlways || bar.Dragging || bar.Near(p.X, p.Y) || now < b.ShowBarUntil;
+                bar.Reveal(barWanted && !b.Stage.IsDrawing, barWanted ? Settings.ToolbarDim : 0);
+                barMoving |= bar.Animate(dt);
+                bar.Hover(p.X, p.Y);
+                if (bar.Revealed) holes.AddRange(bar.ScreenRects);
+            }
             var pb = panel.ScreenBox;
             if (!pb.IsEmpty) holes.Add(new RECT(pb.Left, pb.Top, pb.Right, pb.Bottom));   // its clicks are its own
             gate.Holes = holes.ToArray();
@@ -876,14 +904,20 @@ namespace PhanTrang
         }
 
         /// <summary>
-        /// The «Lớp học» panel follows the toolbar's monitor and keeps clear of the bar; it shows while the bar is not
-        /// folded (Thu gọn), as its tab when the teacher folded the panel.
+        /// The one «Lớp học» panel follows the main bar's monitor (or the monitor it was dragged to) and keeps clear of
+        /// the bar of the monitor it is on; it shows while the main bar is not folded (Thu gọn), as its tab when the
+        /// teacher folded the panel. The bars of the other monitors do not move it.
         /// </summary>
         void FollowPanel(POINT p)
         {
             panel.Drag();   // dragged by its title or tab (YC-034)
-            if (toolbar.HasMonitor) panel.Follow(toolbar.Monitor, toolbar.ScreenTray);
-            bool wanted = on && !collapsed;
+            var home = Main.Bar;
+            if (home.HasMonitor)
+            {
+                var near = boards.PanelBoard(Settings.ClassPanelScreen, Win32.ScreenAt) ?? Main;
+                panel.Follow(near.Bar.Monitor, near.Bar.ScreenTray);
+            }
+            bool wanted = on && !Main.Collapsed;
             if (wanted != panel.Active) { if (wanted) panel.Show(); else panel.Hide(); }
             panel.Hover(p.X, p.Y);
         }
@@ -898,7 +932,7 @@ namespace PhanTrang
                 if (f != null && !f.IsDisposed && f.Visible && f.WindowState != FormWindowState.Minimized)
                     Win32.SetWindowPos(f.Handle, Win32.Topmost, 0, 0, 0, 0, Win32.Swp.KeepPlace);
             geo.Raise();
-            toolbar.Raise();
+            foreach (var b in boards.All) b.Bar.Raise();
             ShellZones.RaiseOurMenus();   // an open menu stays above the board, the panel and the bar (YC-035)
         }
     }

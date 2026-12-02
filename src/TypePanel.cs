@@ -181,24 +181,7 @@ namespace PhanTrang
         /// </summary>
         public void Open(RECT work, int toolbarTop, int toolbarBottom, int caretTop, int caretBottom)
         {
-            int x, y;
-            double fx = Settings.TypePanelX, fy = Settings.TypePanelY;
-            if (fx >= 0 && fy >= 0)
-            {
-                x = work.Left + (int)Math.Round(fx * work.Width);
-                y = work.Top + (int)Math.Round(fy * work.Height);
-            }
-            else
-            {
-                int middle = work.Top + work.Height / 2;
-                x = work.Left + Math.Max(0, (work.Width - Width) / 2);
-                y = toolbarTop > middle ? toolbarTop - Height - S(10) : toolbarBottom + S(10);
-                if (caretBottom > y && caretTop < y + Height)
-                    y = y + Height / 2 > middle ? work.Top + S(8) : work.Bottom - Height - S(8);
-            }
-            x = Math.Max(work.Left, Math.Min(x, work.Right - Width));
-            y = Math.Max(work.Top, Math.Min(y, work.Bottom - Height));
-            Location = new Point(x, y);
+            Location = BarPlace.TypingPanel(work, Size, Settings.TypePanelX, Settings.TypePanelY, toolbarTop, toolbarBottom, caretTop, caretBottom, S(10), S(8));
             if (!Visible) Show();
             TakeFocus();
         }
