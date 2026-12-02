@@ -9,21 +9,35 @@ namespace PhanTrang
     sealed partial class TeacherApp
     {
         TypePanel typePanel;
+        MonitorBoard typeBoard;   // the board being typed on
+
+        /// <summary>The board the typing panel writes on: where «Gõ chữ» last clicked, else the toolbar's.</summary>
+        MonitorBoard TypeBoard { get { var b = typeBoard; return b != null && boards.All.Contains(b) ? b : Main; } }
 
         // ---- typing ----
 
-        void OpenTyping()
+        void OpenTyping() { OpenTyping(TypeBoard); }
+
+        /// <summary>Opens the typing panel for board 'b'; a line half typed on another board is put down there first.</summary>
+        void OpenTyping(MonitorBoard b)
         {
             if (!on) return;
+            var was = TypeBoard;
+            if (was != b)
+            {
+                if (typePanel != null && !typePanel.IsDisposed && typePanel.Typed.Trim().Length > 0) { was.Stage.CommitTyping(); typePanel.ClearText(); }
+                was.Stage.StopTyping();
+            }
+            typeBoard = b;
             if (typePanel == null || typePanel.IsDisposed)
             {
                 double size = Settings.TypePanelSize;
                 typePanel = new TypePanel(Math.Min(screenScale * size, (work.Width - 16) / (double)TypePanel.PanelW), size);   // never wider than the screen
-                typePanel.TextTyped += text => Stage.ShowTyping(text, Settings.TextFont, TypingPx);
-                typePanel.LookChanged += () => Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
-                typePanel.Commit += () => { Stage.CommitTyping(); typePanel.ClearText(); Refresh(); };
-                typePanel.RemoveLast += () => { Stage.RemoveLastLine(); Refresh(); };
-                typePanel.CloseRequested += () => SetTool("pointer");
+                typePanel.TextTyped += text => TypeBoard.Stage.ShowTyping(text, Settings.TextFont, TypingPx);
+                typePanel.LookChanged += () => TypeBoard.Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
+                typePanel.Commit += () => { TypeBoard.Stage.CommitTyping(); typePanel.ClearText(); Refresh(); };
+                typePanel.RemoveLast += () => { TypeBoard.Stage.RemoveLastLine(); Refresh(); };
+                typePanel.CloseRequested += () => SetTool(TypeBoard, "pointer");
                 typePanel.Moved += RememberTypePanelPlace;
                 typePanel.Resized += factor =>
                 {
@@ -32,10 +46,11 @@ namespace PhanTrang
                     Post(RebuildTypePanel);   // not from inside the panel's own event
                 };
             }
-            Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
+            var st = b.Stage;
+            st.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
             // the panel keeps clear of the line being typed, where it shows on screen
-            var caret = Stage.ToScreen(Stage.Caret);
-            int caretTop = layer.Monitor.Top + (int)caret.Y;
+            var caret = st.ToScreen(st.Caret);
+            int caretTop = b.Monitor.Top + (int)caret.Y;
             typePanel.Open(work, toolbar.ScreenTop, toolbar.ScreenBottom, caretTop, caretTop + (int)(TypingScreenPx * 1.3f));
             UpdateInput();
             Frame();
@@ -58,35 +73,36 @@ namespace PhanTrang
             typePanel = null;
             old.Hide();
             old.Dispose();
-            if (!wasOpen || !on || Settings.Tool != "type") return;
+            if (!wasOpen || !on || TypeBoard.Tools.Tool != "type") return;
             OpenTyping();
-            if (typePanel != null) { typePanel.SetText(text); Stage.ShowTyping(text, Settings.TextFont, TypingPx); }
+            if (typePanel != null) { typePanel.SetText(text); TypeBoard.Stage.ShowTyping(text, Settings.TextFont, TypingPx); }
         }
 
         /// <summary>Hides the typing panel; a line typed but not yet put down goes onto the page.</summary>
         void CloseTyping()
         {
+            var st = TypeBoard.Stage;
             if (typePanel != null && !typePanel.IsDisposed)
             {
-                if (typePanel.Typed.Trim().Length > 0) Stage.CommitTyping();
+                if (typePanel.Typed.Trim().Length > 0) st.CommitTyping();
                 typePanel.ClearText();
                 typePanel.Hide();
             }
-            Stage.StopTyping();
+            st.StopTyping();
             UpdateInput();
             if (on) Frame();
         }
 
         void RefreshTyping()
         {
-            if (typePanel != null && typePanel.Visible) Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
+            if (typePanel != null && typePanel.Visible) TypeBoard.Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
         }
 
         // ---- dialogs over the board ----
 
         /// <summary>
         /// Shows a dialog above the board. Meanwhile the Windows pointer is back and clicks are not captured.
-        /// The invisible owner keeps the dialog on the monitor in use and above the topmost layer.
+        /// The invisible owner keeps the dialog on the monitor in use and above the topmost ink layers.
         /// </summary>
         T OverBoard<T>(Func<IWin32Window, T> show)
         {

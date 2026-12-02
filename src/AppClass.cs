@@ -86,7 +86,7 @@ namespace PhanTrang
             {
                 if (!on) TurnOn();
                 if (!on) return;
-                geo.Toggle(id, work, layer.Monitor.Height > 0 ? layer.Monitor.Height : 1080);
+                geo.Toggle(id, work, Main.Monitor.Height > 0 ? Main.Monitor.Height : 1080);
                 Restack();
                 return;
             }

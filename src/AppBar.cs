@@ -357,14 +357,14 @@ namespace PhanTrang
 
         /// <summary>The pen the "Vẽ tay" button shows when none is in hand: the last one used in this run.</summary>
         string penKind;
-        string Pen { get { return penKind ?? (IsPen(Settings.WriteTool) ? Settings.WriteTool : "draw"); } }
+        string Pen { get { var w = Main.Tools.WriteTool; return penKind ?? (IsPen(w) ? w : "draw"); } }
 
         /// <summary>Compact bar (with «Thêm», the default) or the full one, as chosen in Cài đặt › Cơ bản.</summary>
         bool FullBar { get { return Settings.ToolbarLayout == "full"; } }
 
         static string WithKey(KeyCombo k) { return k.IsNone ? "" : " · " + k.Display.Replace(" + ", "+"); }
 
-        string InkHex { get { var ink = Catalog.Inks.FirstOrDefault(c => c[0] == Settings.InkChoice) ?? Catalog.Inks[0]; return ink[2]; } }
+        string InkHex { get { var ink = Catalog.Inks.FirstOrDefault(c => c[0] == Main.Tools.Ink) ?? Catalog.Inks[0]; return ink[2]; } }
 
         /// <summary>What the bar shows right now.</summary>
         BarState BarNow()
@@ -372,8 +372,8 @@ namespace PhanTrang
             var book = Stage.Book;
             return new BarState
             {
-                Tool = Settings.Tool, Pen = Pen, ShapeKind = Settings.ShapeKind, InkHex = InkHex,
-                Pointer = Settings.Pointer, StampKind = Settings.StampKind, Stamps = Settings.Stamps,
+                Tool = Main.Tools.Tool, Pen = Pen, ShapeKind = Main.Tools.ShapeKind, InkHex = InkHex,
+                Pointer = Main.Tools.Pointer, StampKind = Main.Tools.StampKind, Stamps = Settings.Stamps,
                 Collapsed = collapsed, Full = FullBar,
                 CanUndo = Stage.CanUndo, CanRedo = Stage.CanRedo, HasInk = Stage.HasInk,
                 OnBoard = book.OnBoard, Board = Stage.Board, BoardLabel = Catalog.Label(Catalog.Boards, Stage.Board),
@@ -412,11 +412,11 @@ namespace PhanTrang
                 case "tool:vanish":
                     return BarLayout.PenChoices(BarNow());
                 case "tool:shape":
-                    return Catalog.Shapes.Select(s => Sized(Btn("shape:" + s[0], "shape:" + s[0], s[1], s[0] == Settings.ShapeKind), 92)).ToList();
+                    return Catalog.Shapes.Select(s => Sized(Btn("shape:" + s[0], "shape:" + s[0], s[1], s[0] == Main.Tools.ShapeKind), 92)).ToList();
                 case "color":
-                    var inks = Catalog.Inks.Select(c => Sized(Btn("color:" + c[0], "color:" + c[2], c[1], c[0] == Settings.InkChoice), 74)).ToList();
+                    var inks = Catalog.Inks.Select(c => Sized(Btn("color:" + c[0], "color:" + c[2], c[1], c[0] == Main.Tools.Ink), 74)).ToList();
                     inks.Add(ToolButton.Line());
-                    inks.AddRange(Catalog.Widths.Select(w => Sized(Btn("width:" + w[0], "width:" + w[0], w[1], w[0] == Settings.PenWidth), 70)));
+                    inks.AddRange(Catalog.Widths.Select(w => Sized(Btn("width:" + w[0], "width:" + w[0], w[1], w[0] == Main.Tools.PenWidth), 70)));
                     return inks;
                 case "board":
                     // the six boards; switching the board off is the chip itself
@@ -435,16 +435,20 @@ namespace PhanTrang
             return new List<ToolButton>();
         }
 
-        void SetTool(string tool)
+        /// <summary>A tool from the toolbar: for the toolbar's board.</summary>
+        void SetTool(string tool) { SetTool(Main, tool); }
+
+        /// <summary>Puts 'tool' in hand on board 'b' (and saves it as the choice for next time).</summary>
+        void SetTool(MonitorBoard b, string tool)
         {
+            var t = b.Tools;
             // on the frozen screen there is nothing to click through to: the plain mouse is the hand that moves the picture
-            if (tool == "mouse" && Stage.Book.Frozen != null) tool = "pan";
-            if (tool != Settings.Tool) Usage.Count("tool." + tool);
-            if (tool == "pan" && Settings.Tool != "pan") toolBeforePan = Settings.Tool;
-            if (WritingTools.Contains(tool)) Settings.WriteTool = tool;
+            if (tool == "mouse" && b.Stage.Book.Frozen != null) tool = "pan";
+            if (tool != t.Tool) Usage.Count("tool." + tool);
+            if (tool == "pan" && t.Tool != "pan") t.ToolBeforePan = t.Tool;
             if (IsPen(tool)) penKind = tool;
-            Settings.Tool = tool;
-            if (tool == "type") OpenTyping(); else CloseTyping();
+            Keep(b, s => { if (WritingTools.Contains(tool)) s.WriteTool = tool; s.Tool = tool; });
+            if (tool == "type") OpenTyping(b); else CloseTyping();
             UpdateInput();
         }
 
@@ -464,9 +468,9 @@ namespace PhanTrang
             int colon = id.IndexOf(':');
             string kind = colon < 0 ? id : id.Substring(0, colon), arg = colon < 0 ? "" : id.Substring(colon + 1);
             if (kind == "more") { toolbar.ToggleChoices(arg); return; }
-            string before = Settings.Tool;
+            string before = Main.Tools.Tool;
             Do(kind, arg, id);
-            if (Settings.Tool != before) Coach(Settings.Tool);
+            if (Main.Tools.Tool != before) Coach(Main.Tools.Tool);
         }
 
         /// <summary>A one-line tip above the bar after switching tools, the first three times for each tool.</summary>
@@ -504,7 +508,7 @@ namespace PhanTrang
                     else if (arg == "grade") SetTool("stamp");
                     else
                     {
-                        string w = WritingTools.Contains(Settings.WriteTool) ? Settings.WriteTool : "type";
+                        string w = WritingTools.Contains(Main.Tools.WriteTool) ? Main.Tools.WriteTool : "type";
                         if (w == "image" && !Stage.Book.OnBoard) w = "type";
                         SetTool(w);
                     }
@@ -512,20 +516,20 @@ namespace PhanTrang
                 case "tool":
                     toolbar.CloseChoices();
                     // the hand again: back to what was in hand before it
-                    if (arg == "pan" && Settings.Tool == "pan") { SetTool(toolBeforePan ?? "pointer"); return; }
+                    if (arg == "pan" && Main.Tools.Tool == "pan") { SetTool(Main.Tools.ToolBeforePan ?? "pointer"); return; }
                     // clicking the pen already in hand puts it down: back to the normal mouse, the ink stays
-                    SetTool(IsPen(arg) && Settings.Tool == arg ? "mouse" : arg);
+                    SetTool(IsPen(arg) && Main.Tools.Tool == arg ? "mouse" : arg);
                     if (arg == "image" && !Stage.Current.Marks.OfType<PictureMark>().Any()) AddImage();   // nothing to arrange yet: pick one
                     return;
                 case "pen": if (IsPen(arg)) SetTool(arg); return;   // from the ⌄ of «Vẽ tay»: always takes that pen
-                case "look": Settings.Pointer = arg; SetTool("pointer"); return;
-                case "shape": Settings.ShapeKind = arg; SetTool("shape"); return;
-                case "stamp": Settings.StampKind = arg; SetTool("stamp"); return;
+                case "look": Keep(Main, t => t.Pointer = arg); SetTool("pointer"); return;
+                case "shape": Keep(Main, t => t.ShapeKind = arg); SetTool("shape"); return;
+                case "stamp": Keep(Main, t => t.StampKind = arg); SetTool("stamp"); return;
                 case "color":
-                    Settings.InkChoice = arg;
-                    if (Settings.Tool == "mouse" || Settings.Tool == "pointer") SetTool(Settings.WriteTool);
+                    Keep(Main, t => t.Ink = arg);
+                    if (Main.Tools.Tool == "mouse" || Main.Tools.Tool == "pointer") SetTool(Main.Tools.WriteTool);
                     return;
-                case "width": Settings.PenWidth = arg; return;
+                case "width": Keep(Main, t => t.PenWidth = arg); return;
                 case "board": if (arg.Length > 0) SetBoard(arg); else ToggleBoard(); return;
                 case "image":
                     if (arg == "add") AddImage();
@@ -548,7 +552,7 @@ namespace PhanTrang
                 case "prev": Stage.PrevPage(); RefreshTyping(); Refresh(); break;
                 case "next": Stage.NextPage(); RefreshTyping(); Refresh(); break;
                 case "collapse": collapsed = true; CloseTyping(); Refresh(); break;
-                case "expand": collapsed = false; if (Settings.Tool == "type") OpenTyping(); Refresh(); break;
+                case "expand": collapsed = false; if (Main.Tools.Tool == "type") OpenTyping(); Refresh(); break;
                 case "exit": TurnOff(); break;
                 case "update": toolbar.CloseChoices(); CheckForUpdate(); break;
             }
@@ -557,22 +561,35 @@ namespace PhanTrang
         /// <summary>Thu gọn / Mở rộng from the tray menu (on the bar: double-click its grip).</summary>
         void ToggleCollapse() { OnToolbar(collapsed ? "expand" : "collapse"); toolbar.Rebuild(); }
 
-        void SetBoard(string kind)
+        void SetBoard(string kind) { SetBoard(Main, kind); }
+
+        /// <summary>Shows a board page (or the screen again, "none") on board 'b'.</summary>
+        void SetBoard(MonitorBoard b, string kind)
         {
-            if (kind != "none" && kind != Stage.Board) Usage.Count("board." + kind);
-            ExitFreeze();   // the board replaces the frozen screen: its picture goes, its marks stay on the screen sheet
-            if (kind == "none" && Settings.Tool == "image") SetTool("pointer");
+            var st = b.Stage;
+            if (kind != "none" && kind != st.Board) Usage.Count("board." + kind);
+            ExitFreeze(b);   // the board replaces the frozen screen: its picture goes, its marks stay on the screen sheet
+            if (kind == "none" && b.Tools.Tool == "image") SetTool(b, "pointer");
             if (kind != "none") Settings.BoardKind = kind;
-            Stage.SetBoard(kind);
+            st.SetBoard(kind);
             RefreshTyping();
             Refresh();
         }
 
-        void ToggleBoard()
+        void ToggleBoard() { ToggleBoard(null); }
+
+        /// <summary>Opens or closes the board page on board 'b' (null: the toolbar's).</summary>
+        void ToggleBoard(MonitorBoard b)
         {
-            if (!on) TurnOn();
-            if (!on) return;
-            SetBoard(Stage.Book.OnBoard ? "none" : (Stage.Book.PageBoard ?? Settings.BoardKind));
+            if (!on)
+            {
+                TurnOn();
+                if (!on) return;
+                if (b != null) b = UnderMouse;   // the boards were only just put on their monitors
+            }
+            b = b ?? Main;
+            var st = b.Stage;
+            SetBoard(b, st.Book.OnBoard ? "none" : (st.Book.PageBoard ?? Settings.BoardKind));
         }
     }
 }

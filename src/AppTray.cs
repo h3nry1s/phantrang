@@ -332,7 +332,7 @@ namespace PhanTrang
                 }
                 bmp.Save(png, ImageFormat.Png);
                 var picture = PictureMark.FromBytes(png.ToArray());
-                var m = layer.Monitor;
+                var m = Main.Monitor;
                 Stage.Pictures.Begin(picture, new PointF(m.Width * 0.5f, m.Height * 0.45f));
                 Stage.Pictures.Drop(new PointF(m.Width * 0.5f, m.Height * 0.45f));
                 SetTool("image");
@@ -346,7 +346,7 @@ namespace PhanTrang
         void Demo(bool openBoardChoices)
         {
             TurnOn();
-            var m = layer.Monitor;
+            var m = Main.Monitor;
             float W = m.Width, H = m.Height;
             SetBoard("green");
             Settings.InkChoice = "white";
