@@ -668,6 +668,17 @@ namespace PhanTrang
         /// <summary>Bytes held by the ink picture now (for the self-tests and the memory notes).</summary>
         public long InkBytes { get { return ink == null ? 0 : 4L * ink.Width * ink.Height; } }
 
+        /// <summary>Bytes of screen-sized pictures held now: the ink picture and a frozen screen's picture (YC-049).</summary>
+        public long Bytes
+        {
+            get
+            {
+                var f = Book.Frozen;
+                var still = f == null ? null : f.Backdrop;
+                return InkBytes + (still == null ? 0 : 4L * still.Width * still.Height);
+            }
+        }
+
         /// <summary>True while the ink picture is the quick one drawn during a zoom or pan (it is drawn properly at rest).</summary>
         public bool InkRough { get { return ink != null && inkRough; } }
 
@@ -1223,8 +1234,9 @@ namespace PhanTrang
     {
         readonly GlassWindow glass = new GlassWindow(true);
         public readonly Stage Stage = new Stage();
-        PixelBuffer buffer;
+        PixelBuffer buffer;              // only while shown (YC-049)
         RECT monitor;
+        bool covered;                    // a monitor was given (Cover)
         bool sendAll = true;
 
         public bool Visible { get; private set; }
@@ -1290,6 +1302,7 @@ namespace PhanTrang
         {
             if (Visible) return;
             Visible = true;
+            Allocate();
             Stage.Reset();
             sendAll = true;
             glass.Show();
@@ -1302,20 +1315,28 @@ namespace PhanTrang
             glass.Hide();
             Stage.Reset();
             Stage.ReleaseInk();   // a hidden layer keeps no picture of its ink; it is drawn again when shown
+            // nor the screen-sized buffer (YC-049): switched off in the tray, or a monitor unplugged, it holds no memory;
+            // the marks and pages stay on the Stage, and the next Show draws them all again
+            if (buffer != null) { buffer.Dispose(); buffer = null; }
+            sendAll = true;
         }
+
+        /// <summary>Bytes of pictures the layer holds now: its buffer, the ink picture and a frozen screen (YC-049).</summary>
+        public long Bytes { get { return (buffer == null ? 0 : 4L * buffer.W * buffer.H) + Stage.Bytes; } }
+
+        /// <summary>The buffer for the monitor covered, made when the layer is to be seen.</summary>
+        void Allocate() { if (buffer == null && covered) buffer = new PixelBuffer(monitor.Width, monitor.Height); }
 
         public void Raise() { glass.Raise(); }
 
         /// <summary>Moves the layer to another monitor (or adapts to a resolution change).</summary>
         public void Cover(RECT m)
         {
-            if (buffer != null && m.SameAs(monitor)) return;
+            if (covered && m.SameAs(monitor)) return;
+            covered = true;
             monitor = m;
-            if (buffer == null || buffer.W != m.Width || buffer.H != m.Height)
-            {
-                if (buffer != null) buffer.Dispose();
-                buffer = new PixelBuffer(m.Width, m.Height);
-            }
+            if (buffer != null && (buffer.W != Math.Max(1, m.Width) || buffer.H != Math.Max(1, m.Height))) { buffer.Dispose(); buffer = null; }
+            if (Visible) Allocate();   // a hidden layer gets its buffer when shown
             Stage.RefH = m.Height;
             Stage.Resize(m.Width, m.Height, true);
             Stage.Reset();

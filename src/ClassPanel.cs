@@ -7,6 +7,35 @@ using System.Linq;
 
 namespace PhanTrang
 {
+    /// <summary>
+    /// Fonts kept by name and pixel size, made once and reused by every repaint (YC-049: the «Lớp học» panel made eight
+    /// new GDI+ fonts each time it was drawn and left them for the collector). <see cref="Clear"/> gives them all back,
+    /// when the size changes; never while painting.
+    /// </summary>
+    public sealed class FontCache : IDisposable
+    {
+        readonly Dictionary<string, Font> fonts = new Dictionary<string, Font>();
+        /// <summary>Fonts made so far (for the self-tests).</summary>
+        public int Made { get; private set; }
+        public int Count { get { return fonts.Count; } }
+
+        public Font Get(string id, float px)
+        {
+            string key = id + "|" + px.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Font f;
+            if (!fonts.TryGetValue(key, out f)) { f = Fonts.Get(id, px); fonts[key] = f; Made++; }
+            return f;
+        }
+
+        public void Clear()
+        {
+            foreach (var f in fonts.Values) f.Dispose();
+            fonts.Clear();
+        }
+
+        public void Dispose() { Clear(); }
+    }
+
     /// <summary>What the «Lớp học» panel shows, read from the app at one moment (so the layout can be tested without a screen).</summary>
     public sealed class PanelState
     {
@@ -379,6 +408,10 @@ namespace PhanTrang
         Size size;
         Point at;
         double k = 1;
+        readonly FontCache fonts = new FontCache();   // made once per size, not at every repaint (YC-049)
+        double fontsK = -1;
+        /// <summary>Fonts made since the panel was created (for the self-tests).</summary>
+        public int FontsMade { get { return fonts.Made; } }
         PanelSpot spot;                          // its monitor, docked or floating (from the settings)
         ScreenInfo barScreen;                    // the toolbar's monitor and the bar on it
         bool hasBar, active, onScreen;
@@ -502,6 +535,7 @@ namespace PhanTrang
             int room = spot.Floating ? PanelLayout.FloatRoom(work, k) : PanelLayout.Room(work, size.Width, spot.Right, last.Open, near, k);
             double fit = PanelLayout.Fit(k, size.Height, room);
             if (fit < k) { k = fit; items = PanelLayout.Arrange(last, k, out size); }
+            if (k != fontsK) { fonts.Clear(); fontsK = k; }   // another size: the old fonts go
             at = PanelLayout.Locate(spot, size, last.Open, near, k);
             if (hover != null && !items.Any(i => i.Id == hover)) hover = null;
             if (buf == null || buf.W != size.Width || buf.H != size.Height)
@@ -665,15 +699,15 @@ namespace PhanTrang
                 {
                     case "title": PaintTitle(g, it); break;
                     case "collapse": PaintCollapse(g, it, hot); break;
-                    case "section": Text(g, it.Label, Fonts.Get("uiBold", (float)Math.Max(9, Math.Round(11 * k))), Theme.Dim, it.Box, false); break;
-                    case "empty": Text(g, it.Label, Fonts.Get("ui", (float)Math.Round(14 * k)), Theme.Dim, Rectangle.FromLTRB(it.Box.Left + Px(10), it.Box.Top, it.Box.Right, it.Box.Bottom), false); break;
+                    case "section": Text(g, it.Label, fonts.Get("uiBold", (float)Math.Max(9, Math.Round(11 * k))), Theme.Dim, it.Box, false); break;
+                    case "empty": Text(g, it.Label, fonts.Get("ui", (float)Math.Round(14 * k)), Theme.Dim, Rectangle.FromLTRB(it.Box.Left + Px(10), it.Box.Top, it.Box.Right, it.Box.Bottom), false); break;
                     case "class": PaintClass(g, it, hot); break;
                     case "link": PaintLink(g, it, hot); break;
                     case "activity": PaintActivity(g, it, hot); break;
                     case "instrument": PaintInstrument(g, it, hot); if (hot) caption = it.Label; break;
                     case "divider": using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, it.Box); break;
                     case "caption":
-                        if (caption != null) Text(g, caption, Fonts.Get("uiSemi", (float)Math.Max(10, Math.Round(12 * k))), Theme.Text, it.Box, true);
+                        if (caption != null) Text(g, caption, fonts.Get("uiSemi", (float)Math.Max(10, Math.Round(12 * k))), Theme.Text, it.Box, true);
                         break;
                 }
             }
@@ -699,7 +733,7 @@ namespace PhanTrang
         {
             int icon = Px(24) / 2 * 2, x = Px(16);
             ToolIcons.Draw(g, "class", new Rectangle(x, (it.Box.Height - icon) / 2, icon, icon), Theme.Ink, false);
-            var f = Fonts.Get("uiBold", (float)Math.Round(17 * k));
+            var f = fonts.Get("uiBold", (float)Math.Round(17 * k));
             Text(g, it.Label, f, Theme.Green, Rectangle.FromLTRB(x + icon + Px(10), 0, it.Box.Right - Px(52), it.Box.Height), false);
         }
 
@@ -725,9 +759,9 @@ namespace PhanTrang
             var ring = new RectangleF(cx - dot / 2f, cy - dot / 2f, dot, dot);
             if (it.On) using (var b = new SolidBrush(Theme.Green)) g.FillEllipse(b, ring);
             else using (var pen = new Pen(Theme.LineStrong, Math.Max(1, Px(1.5)))) g.DrawEllipse(pen, ring);
-            var noteFont = Fonts.Get("ui", (float)Math.Max(10, Math.Round(11.5 * k)));
+            var noteFont = fonts.Get("ui", (float)Math.Max(10, Math.Round(11.5 * k)));
             int noteW = (int)Math.Ceiling(g.MeasureString(it.Note ?? "", noteFont, PointF.Empty, Typo).Width);
-            var nameFont = Fonts.Get(it.On ? "uiBold" : "uiSemi", (float)Math.Round(15 * k));
+            var nameFont = fonts.Get(it.On ? "uiBold" : "uiSemi", (float)Math.Round(15 * k));
             Text(g, it.Label, nameFont, it.On ? Theme.Green : Theme.Ink, Rectangle.FromLTRB(cx + Px(14), it.Box.Top, it.Box.Right - noteW - Px(18), it.Box.Bottom), false);
             Text(g, it.Note, noteFont, Theme.Dim, Rectangle.FromLTRB(it.Box.Right - noteW - Px(10), it.Box.Top, it.Box.Right - Px(10) + 1, it.Box.Bottom), false);
         }
@@ -735,7 +769,7 @@ namespace PhanTrang
         void PaintLink(Graphics g, PanelItem it, bool hot)
         {
             if (hot) Fill(g, it.Box, Px(8), Theme.Hover);
-            var f = Fonts.Get("uiSemi", (float)Math.Round(13 * k));
+            var f = fonts.Get("uiSemi", (float)Math.Round(13 * k));
             int x = it.Box.Left + Px(6);
             if (it.Icon != null)
             {
@@ -761,7 +795,7 @@ namespace PhanTrang
         void PaintActivity(Graphics g, PanelItem it, bool hot)
         {
             Tile(g, it, hot);
-            var f = Fonts.Get("uiSemi", (float)Math.Max(11, Math.Round(13 * k)));
+            var f = fonts.Get("uiSemi", (float)Math.Max(11, Math.Round(13 * k)));
             int lineH = Toolbar.LineHeight(f), icon = Px(34) / 2 * 2, gap = Px(8);
             int top = it.Box.Top + (it.Box.Height - icon - gap - lineH) / 2;
             ToolIcons.Draw(g, it.Icon, new Rectangle(it.Box.Left + (it.Box.Width - icon) / 2, top, icon, icon), it.On ? Theme.Green : Theme.Ink, false);
@@ -775,7 +809,7 @@ namespace PhanTrang
             ToolIcons.Draw(g, it.Icon, new Rectangle(it.Box.Left + (it.Box.Width - icon) / 2, it.Box.Top + (it.Box.Height - icon) / 2, icon, icon), it.On ? Theme.Green : Theme.Ink, false);
             if (it.Note != null)   // the two set squares look alike: their angle in the corner
             {
-                var f = Fonts.Get("uiBold", (float)Math.Max(8, Math.Round(9 * k)));
+                var f = fonts.Get("uiBold", (float)Math.Max(8, Math.Round(9 * k)));
                 int w = (int)Math.Ceiling(g.MeasureString(it.Note, f, PointF.Empty, Typo).Width), h = Toolbar.LineHeight(f);
                 var keep = g.PixelOffsetMode;
                 g.PixelOffsetMode = PixelOffsetMode.None;

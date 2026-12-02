@@ -4404,6 +4404,7 @@ static class T
         PanFast();
         Smooth();
         PaceTests();
+        MemoryTests();
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
@@ -4657,6 +4658,105 @@ static class T
             Check(!gate.Decide(Win32.Wm.LButtonUp, false, new POINT(500, 400)), "buông");
             Eq(1, seen.Count, "chỉ báo di chuột");
             Eq(GateKind.Move, seen[0].Kind, "di chuột");
+        });
+    }
+
+    static void MemoryTests()
+    {
+        Console.WriteLine("\nBộ nhớ: trả bộ đệm lớn khi tắt (YC-049)");
+        // far off every monitor, so the real windows never show on the screen running the tests
+        Func<int, int, RECT> away = (w, h) => new RECT(-30000, -30000, -30000 + w, -30000 + h);
+        Action<Stage> line = s => { s.BeginStroke(new PointF(100, 100), false); s.ExtendStroke(new PointF(300, 200)); s.ExtendStroke(new PointF(500, 120)); s.EndAll(); };
+
+        foreach (var size in new[] { new Size(1920, 1080), new Size(3840, 2160) })
+        {
+            long one = 4L * size.Width * size.Height;
+            Run("YC-049 " + size.Height + "p: bật trên bảng ≤ 2 bộ đệm; màn có nét ≤ 2; tắt = 0; bật lại nét và trang còn nguyên", () =>
+            {
+                var layer = new ScreenLayer();
+                try
+                {
+                    var s = layer.Stage;
+                    layer.Cover(away(size.Width, size.Height));
+                    Eq(0L, layer.Bytes, "chưa hiện: chưa cấp bộ đệm");
+                    layer.Show();
+                    layer.Frame(50, 50, 0.01, Clock.Now);
+                    Eq(one, layer.Bytes, "màn sống trống: một bộ đệm lớp");
+                    line(s);
+                    layer.Frame(60, 60, 0.01, Clock.Now);
+                    Check(layer.Bytes <= 2 * one, "màn có nét: " + layer.Bytes / 1048576.0 + " MB ≤ 2 bộ đệm");
+                    s.SetBoard("green");
+                    line(s);
+                    layer.Frame(70, 70, 0.01, Clock.Now);
+                    Check(layer.Bytes <= 2 * one, "trên bảng: " + layer.Bytes / 1048576.0 + " MB ≤ 2 bộ đệm");
+                    int marks = s.Current.Marks.Count;
+                    layer.Hide();
+                    Eq(0L, layer.Bytes, "tắt (ẩn lớp): 0 byte");
+                    Eq(marks, s.Current.Marks.Count, "nét trên trang bảng còn");
+                    Eq("green", s.Board, "vẫn ở trang bảng");
+                    layer.Show();
+                    layer.Frame(80, 80, 0.01, Clock.Now);
+                    Check(layer.Bytes > 0 && layer.Bytes <= 2 * one, "bật lại: cấp lại");
+                    using (var check = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb))
+                    {
+                        using (var g = Graphics.FromImage(check)) s.Paint(g, new Rectangle(0, 0, size.Width, size.Height));
+                        Check(check.GetPixel(300, 200).A > 0, "nét vẽ lại được sau khi bật lại");
+                    }
+                    layer.Hide();
+                    layer.Cover(away(size.Width / 2, size.Height / 2));
+                    Eq(0L, layer.Bytes, "đổi độ phân giải khi đang ẩn: không cấp");
+                }
+                finally { layer.Hide(); }
+            });
+        }
+
+        Run("YC-049 rút màn hình: bảng giữ lại không giữ bộ đệm (4 màn 1080p: 4 → 1), trang và nét còn; cắm lại cấp lại", () =>
+        {
+            var screens = Enumerable.Range(0, 4).Select(i => new ScreenInfo { Bounds = new RECT(-30000 + 1920 * i, -30000, -28080 + 1920 * i, -28920), Work = new RECT(-30000 + 1920 * i, -30000, -28080 + 1920 * i, -28920), Scale = 1 }).ToList();
+            var made = new List<MonitorBoard>();
+            var set = new BoardSet(() => { var b = new MonitorBoard(new ScreenLayer(), new ToolState { Tool = "draw" }); made.Add(b); return b; });
+            try
+            {
+                set.Arrange(screens, true, screens[0]);
+                foreach (var b in set.All) { b.Show(); b.Stage.SetBoard("grid"); line(b.Stage); b.Layer.Frame(10, 10, 0.01, Clock.Now); }
+                long all = set.All.Sum(b => b.Layer.Bytes);
+                Check(all <= 4 * 2 * 4L * 1920 * 1080, "4 màn trên bảng: " + (all / 1048576) + " MB");
+                set.Arrange(screens.Take(1).ToList(), true, screens[0]);
+                foreach (var b in set.All) b.Show();
+                Eq(1, set.All.Count, "còn một bảng");
+                var kept = made.Where(b => !set.All.Contains(b)).ToList();
+                Eq(3, kept.Count, "ba bảng giữ lại");
+                Check(kept.All(b => b.Layer.Bytes == 0), "bảng của màn đã rút: 0 byte");
+                Check(kept.All(b => b.Stage.Board == "grid" && b.Stage.Current.Marks.Count == 1), "trang bảng và nét còn");
+                set.Arrange(screens, true, screens[0]);
+                foreach (var b in set.All) { b.Show(); b.Layer.Frame(10, 10, 0.01, Clock.Now); }
+                Check(set.All.All(b => b.Layer.Bytes > 0 && b.Stage.Current.Marks.Count == 1), "cắm lại: bảng cũ quay về, cấp lại bộ đệm, nét còn");
+            }
+            finally { foreach (var b in made) b.Hide(); }
+        });
+
+        Run("YC-049 khung Lớp học: vẽ lại 30 lần không tạo phông mới; đổi cỡ thì trả phông cũ", () =>
+        {
+            Settings.Dir = Path.Combine(Tmp, "phong-khung"); Directory.CreateDirectory(Settings.Dir); Settings.Load();
+            var classes = new List<ClassInfo>();
+            var panel = new ClassPanel { State = () => new PanelState { Classes = classes, CurrentId = null, Open = true, Lit = id => false } };
+            var screen = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1032), Scale = 1 };
+            panel.Follow(screen, new Rectangle(240, 950, 1440, 72));
+            panel.Rebuild();
+            int first = panel.FontsMade;
+            Check(first > 0, "lần đầu tạo " + first + " phông");
+            for (int i = 0; i < 30; i++) panel.Rebuild();
+            Eq(first, panel.FontsMade, "vẽ lại 30 lần: không phông mới");
+            var cache = new FontCache();
+            var f1 = cache.Get("ui", 14);
+            Check(ReferenceEquals(f1, cache.Get("ui", 14)), "cùng cỡ: cùng phông");
+            cache.Get("uiBold", 14);
+            Eq(2, cache.Count, "hai phông");
+            cache.Clear();
+            Eq(0, cache.Count, "trả hết");
+            bool gone = false;
+            try { var x = f1.Height; } catch (ArgumentException) { gone = true; }
+            Check(gone, "phông cũ đã giải phóng");
         });
     }
 
