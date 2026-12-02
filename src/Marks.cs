@@ -176,7 +176,12 @@ namespace PhanTrang
         {
             if (Pts.Count == 0) return;
             var whole = Shape();
-            var part = Pts.Count > 16 ? Part(whole, g.ClipBounds) : null;
+            GraphicsPath part = null;
+            if (Pts.Count > 16)
+            {
+                var clip = g.ClipBounds;
+                if (!clip.Contains(Bounds)) part = Part(whole, clip);   // wholly inside: draw it all, no need to look at the pieces
+            }
             try
             {
                 var path = part ?? whole;
