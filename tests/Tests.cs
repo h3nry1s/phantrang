@@ -2776,7 +2776,7 @@ static class T
             Eq("basic advanced about", string.Join(" ", SettingsPages.Pages.Select(p => p[0])), "trang");
             Eq("Cơ bản|Nâng cao|Giới thiệu", string.Join("|", SettingsPages.Pages.Select(p => p[1])), "tên trang");
             Eq("launch layout barSize pointer pointerSize sound interactKey toggleKey stats", string.Join(" ", SettingsPages.BasicRows.Select(r => r[0])), "Cơ bản");
-            Eq("toolbarAlways labels dim shadow typeLines vanish stamps boardKey clearKey interactKeeps quickButton autoUpdate places reset",
+            Eq("toolbarAlways toolbarScreens labels dim shadow typeLines vanish stamps boardKey clearKey interactKeeps quickButton autoUpdate places reset",
                 string.Join(" ", SettingsPages.AdvancedRows.Select(r => r[0])), "Nâng cao");
             Eq("reset", SettingsPages.AdvancedRows.Last()[0], "Đặt lại cuối Nâng cao");
             Eq(0, SettingsPages.RowsOf(SettingsPages.About).Length, "Giới thiệu không có hàng cài đặt");
@@ -4284,6 +4284,122 @@ static class T
             Check(set.All.Count == 1 && set.Main == first && first.Monitor.SameAs(dProj.Bounds), "một bảng, ở màn của thanh");
             set.Arrange(new[] { dMain }, false, dMain);
             Check(set.All.Count == 1 && set.Main == first && first.Monitor.SameAs(dMain.Bounds), "màn của thanh mất: cùng bảng về màn chính");
+        });
+        Console.WriteLine("\nCài đặt «Thanh công cụ»: mỗi màn hình một thanh / chỉ một màn hình (YC-041)");
+        Run("Nâng cao: hàng «Thanh công cụ» ngay sau «Luôn hiện thanh công cụ», hai lựa chọn each/one, một dòng giải thích; Đặt lại vị trí gồm khoá theo màn", () =>
+        {
+            var ids = SettingsPages.AdvancedRows.Select(r => r[0]).ToList();
+            Eq(ids.IndexOf("toolbarAlways") + 1, ids.IndexOf("toolbarScreens"), "ngay sau toolbarAlways");
+            Eq("reset", ids.Last(), "Đặt lại toàn bộ vẫn cuối");
+            Eq("Thanh công cụ", SettingsPages.Title("toolbarScreens"), "tiêu đề");
+            Eq("toolbarScreens", SettingsPages.AdvancedRows.First(r => r[0] == "toolbarScreens")[2], "khoá ini");
+            Eq("each|one", string.Join("|", SettingsPages.ScreensChoices.Select(c => c[0])), "giá trị");
+            Eq("Mỗi màn hình một thanh|Chỉ một màn hình", string.Join("|", SettingsPages.ScreensChoices.Select(c => c[1])), "nhãn đã duyệt");
+            string help = SettingsPages.Help("toolbarScreens");
+            Check(help != null && help.IndexOf('\n') < 0 && help.Count(ch => ch == '.') <= 1, "một dòng giải thích: " + help);
+            Check(SettingsPages.AdvancedRows.First(r => r[0] == "places")[2].Split(' ').Contains("toolbar.*"), "Đặt lại vị trí liệt kê khoá toolbar.<màn>");
+        });
+        Run("toolbarScreens: mặc định each, lạ → each, Đặt lại toàn bộ → each; Đặt lại vị trí xoá mọi toolbar.<màn> mà giữ chế độ", () =>
+        {
+            withSettings("yc041-mac-dinh", () =>
+            {
+                Eq("each", Settings.ToolbarScreens, "máy mới");
+                Settings.ToolbarScreens = "one"; Eq("one", Settings.ToolbarScreens, "chọn Chỉ một màn hình");
+                Settings.ToolbarScreens = "hai"; Eq("each", Settings.ToolbarScreens, "giá trị lạ");
+                Settings.ToolbarScreens = "one";
+                Settings.SetBarShiftOn(key1, 0.2, -0.1); Settings.SetBarShiftOn(key2, -0.3, 0);
+                Settings.ToolbarShiftX = 0.4; Settings.ToolbarScreen = key2;
+                Settings.ResetPlaces();
+                double x, y;
+                Check(!Settings.BarShiftOn(key1, out x, out y) && !Settings.BarShiftOn(key2, out x, out y), "thanh mọi màn về chỗ thường");
+                Near(0, Settings.ToolbarShiftX, 1e-9, "thanh một màn về chỗ thường"); Eq("", Settings.ToolbarScreen, "màn của thanh một màn");
+                Eq("one", Settings.ToolbarScreens, "Đặt lại vị trí không đổi chế độ");
+                Settings.ResetAll();
+                Eq("each", Settings.ToolbarScreens, "Đặt lại toàn bộ: mỗi màn hình một thanh");
+            });
+        });
+        Run("Cài đặt › Nâng cao ở 1366 và 1024 px: hàng «Thanh công cụ» một dòng; bấm «Chỉ một màn hình» lưu one, bấm lại lưu each", () => inSettingsWindow("yc041-hang", (win, type, body) =>
+        {
+            var hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            float k = (float)type.GetField("k", hidden).GetValue(win);
+            foreach (int w in new[] { 1366, 1024 })
+            {
+                type.GetMethod("FitScreen", hidden).Invoke(win, new object[] { new Rectangle(0, 0, (int)Math.Round(w * k), (int)Math.Round(728 * k)) });
+                type.GetMethod("ShowPage").Invoke(win, new object[] { SettingsPages.Advanced });
+                var card = body.Controls[0].Controls.Cast<System.Windows.Forms.Control>().First(c => c.GetType().Name == "SettingsCard");
+                var lines = (List<string>)card.GetType().GetMethod("Rows").Invoke(card, null);
+                Check(lines.Contains("Thanh công cụ | " + SettingsPages.Help("toolbarScreens")), w + " px: có hàng");
+                var over = (List<string>)card.GetType().GetMethod("Overflowing").Invoke(card, null);
+                Check(over.Count == 0, w + " px: chữ tràn: " + string.Join(" / ", over));
+                Func<System.Windows.Forms.Control, IEnumerable<System.Windows.Forms.Control>> all = null;
+                all = c => new[] { c }.Concat(c.Controls.Cast<System.Windows.Forms.Control>().SelectMany(x => all(x)));
+                var pick = all(card).First(c => c.GetType().Name == "SegmentedPick" && ((string[])c.GetType().GetField("labels", hidden).GetValue(c)).Contains("Chỉ một màn hình"));
+                var inCard = card.RectangleToClient(pick.RectangleToScreen(pick.ClientRectangle));
+                Check(inCard.Left >= 0 && inCard.Right <= card.Width, w + " px: hai lựa chọn nằm trong khối: " + inCard);
+                Eq(0, (int)pick.GetType().GetProperty("Selected").GetValue(pick, null), "đang chọn Mỗi màn hình một thanh");
+                pick.GetType().GetMethod("Pick", hidden).Invoke(pick, new object[] { 1 });
+                Eq("one", Settings.ToolbarScreens, w + " px: chọn Chỉ một màn hình");
+                pick.GetType().GetMethod("Pick", hidden).Invoke(pick, new object[] { 0 });
+                Eq("each", Settings.ToolbarScreens, w + " px: chọn lại Mỗi màn hình một thanh");
+            }
+        }));
+        Run("Gợi ý một lần «Mỗi màn hình có thanh riêng»: 1 màn → không; ≥ 2 màn lần đầu → trên thanh màn không chính; đã gợi ý → không lặp; chế độ one → không", () =>
+        {
+            var one = new BoardSet(bareBoards("pointer"));
+            one.Arrange(new[] { scrMain }, true, scrMain);
+            Eq(null, BoardSet.ScreensHintBoard(one.All, one.Main, one.Each, 0), "một màn");
+            var set = new BoardSet(bareBoards("pointer"));
+            set.Arrange(new[] { scrRight, scrMain }, true, scrMain);
+            var tip = BoardSet.ScreensHintBoard(set.All, set.Main, set.Each, 0);
+            Check(tip != null && tip != set.Main && tip.Monitor.SameAs(scrRight.Bounds), "hai màn: thanh màn phụ");
+            Eq(null, BoardSet.ScreensHintBoard(set.All, set.Main, set.Each, 1), "đã gợi ý");
+            set.Arrange(new[] { scrRight, scrMain }, false, scrMain);
+            Eq(null, BoardSet.ScreensHintBoard(set.All, set.Main, set.Each, 0), "Chỉ một màn hình");
+            withSettings("yc041-goi-y", () =>
+            {
+                Eq(0, Settings.HintSeen("screens"), "máy mới / bản cũ: chưa gợi ý");
+                Settings.MarkHint("screens");
+                Settings.Load();
+                Eq(1, Settings.HintSeen("screens"), "ghi vào caidat.ini: lần bật sau không lặp");
+            });
+            Eq("Mỗi màn hình có thanh riêng · Cài đặt › Nâng cao để đổi", string.Join(" · ", BoardSet.ScreensTip.Select(p => p[0] + " " + p[1])), "chữ gợi ý");
+        });
+        Run("Đổi each → one khi đang bật: còn đúng một bảng (bảng đầu, ở màn của thanh), bảng kia cất đi giữ trang; one → each: bảng cũ quay lại", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            var first = set.First;
+            var other = set.All.First(b => b != first);
+            Check(first.Monitor.SameAs(scrMain.Bounds) && other.Monitor.SameAs(scrRight.Bounds), "hai màn, hai bảng");
+            other.Stage.SetBoard("green");
+            other.Stage.AddStamp("diem10", new PointF(100, 100));
+            // what ScreensModeChanged does: the single bar stays on the first board's monitor
+            var ch = set.Arrange(new[] { scrMain, scrRight }, false, first.Screen);
+            Eq(1, set.All.Count, "một bảng");
+            Check(set.Main == first && first.Monitor.SameAs(scrMain.Bounds), "bảng đầu, không dời màn");
+            Check(ch.Gone.Contains(other) && !other.Visible && ch.Moved.Count == 0, "bảng màn 2 cất đi (thanh của nó ẩn theo Gone)");
+            Check(set.Made.Contains(other), "còn giữ bảng màn 2");
+            ch = set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            Eq(2, set.All.Count, "lại hai bảng");
+            Check(ch.Added.Contains(other) && set.At(2000, 10) == other, "màn 2 lấy lại bảng của nó");
+            Eq(1, other.Stage.Current.Marks.Count, "trang bảng màn 2 còn dấu");
+            // the first board was on the projector: «one» keeps it there (no move, no ink lost)
+            var set2 = new BoardSet(bareBoards("draw"));
+            set2.Arrange(new[] { scrRight }, true, scrRight);
+            set2.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            Check(set2.First.Monitor.SameAs(scrRight.Bounds), "bảng đầu ở máy chiếu");
+            ch = set2.Arrange(new[] { scrMain, scrRight }, false, set2.First.Screen);
+            Check(set2.All.Count == 1 && set2.Main == set2.First && ch.Moved.Count == 0 && set2.First.Monitor.SameAs(scrRight.Bounds), "Chỉ một: ở lại máy chiếu");
+        });
+        Run("Hướng dẫn › Bắt đầu: mục «Nhiều màn hình» tả mỗi màn một thanh, không còn «Màn hình không có thanh dùng chuột bình thường»", () =>
+        {
+            var guide = typeof(ClassBook).Assembly.GetType("PhanTrang.GuideWindow", true);
+            var blocks = ((System.Collections.IEnumerable)guide.GetMethod("Content", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { "start" })).Cast<object>().ToList();
+            Func<object, string, string> field = (o, n) => (string)o.GetType().GetField(n).GetValue(o);
+            string text = string.Join("\n", blocks.Select(b => field(b, "Text") + " " + field(b, "Desc")));
+            Check(text.Contains("Nhiều màn hình") && text.Contains("Mỗi màn hình có một thanh"), "có mục mới");
+            Check(text.Contains("Cài đặt › Nâng cao › Thanh công cụ") && text.Contains("Chuột trên thanh của laptop"), "chỉ chỗ đổi và Chuột ở laptop");
+            Check(!text.Contains("Màn hình không có thanh dùng chuột bình thường") && !text.Contains("Hai màn hình"), "bỏ chữ cũ");
         });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
