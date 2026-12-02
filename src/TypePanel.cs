@@ -404,13 +404,20 @@ namespace PhanTrang
             return list;
         }
 
-        /// <summary>The size one step bigger (dir 1) or smaller (-1); the same one at the ends.</summary>
+        /// <summary>
+        /// The size one step bigger (dir 1) or smaller (-1); the same one at the ends. An ô li size steps through the ô li sizes
+        /// (½ · 1 · 2 · 4, YC-057), any other through Nhỏ … Rất to.
+        /// </summary>
         public static string StepSize(string size, int dir)
         {
-            int i = Array.FindIndex(Catalog.TextSizes, r => r[0] == size);
+            var list = Catalog.IsOliSize(size) ? Catalog.OliSizes : Catalog.TextSizes;
+            int i = Array.FindIndex(list, r => r[0] == size);
             if (i < 0) i = 1;
-            return Catalog.TextSizes[Math.Max(0, Math.Min(Catalog.TextSizes.Length - 1, i + dir))][0];
+            return list[Math.Max(0, Math.Min(list.Length - 1, i + dir))][0];
         }
+
+        /// <summary>The size chosen for the board typed on: its own on «Vở ô li» (YC-057), the usual one elsewhere.</summary>
+        public static string ChosenSize(bool oli) { return oli ? Settings.OliSize : Settings.TextSize; }
 
         /// <summary>The size's name in the size box: «Vừa», or «2 ô li» on «Vở ô li».</summary>
         public static string SizeName(string size, bool oli) { return oli ? Catalog.OliSizeLabel(size, false) : Catalog.Label(Catalog.TextSizes, size); }
@@ -425,7 +432,7 @@ namespace PhanTrang
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var parts = Parts(k, Width);
-            string font = Settings.TextFont, size = Settings.TextSize;
+            string font = Settings.TextFont, size = ChosenSize(Oli);
 
             // the font box: the name in its own font
             var fr = PartOf(parts, "font");
@@ -556,7 +563,7 @@ namespace PhanTrang
             string h = HitTest(e.Location);
             if (h == null) return;
             if (h == "font" || h == "size") { if (dropFor == h) CloseList(); else OpenList(h); return; }
-            if (h == "up" || h == "down") Pick("size", StepSize(Settings.TextSize, h == "up" ? 1 : -1));
+            if (h == "up" || h == "down") Pick("size", StepSize(ChosenSize(Oli), h == "up" ? 1 : -1));
             else if (h.StartsWith("ink:")) Pick("ink", h.Substring(4));
             else if (h == "symbols" && SymbolsToggled != null) SymbolsToggled();
         }
@@ -564,6 +571,7 @@ namespace PhanTrang
         void Pick(string what, string id)
         {
             if (what == "font") { if (Settings.TextFont == id) { Invalidate(); return; } Settings.TextFont = id; }
+            else if (what == "size" && Catalog.IsOliSize(id)) { if (Settings.OliSize == id) { Invalidate(); return; } Settings.OliSize = id; }
             else if (what == "size") { if (Settings.TextSize == id) { Invalidate(); return; } Settings.TextSize = id; }
             else Settings.InkChoice = id;
             Invalidate();
@@ -596,11 +604,11 @@ namespace PhanTrang
             return items;
         }
 
-        /// <summary>The rows of the size list: «Nhỏ» … «Rất to», or «1 ô li · cỡ nhỏ» … on «Vở ô li».</summary>
+        /// <summary>The rows of the size list: «Nhỏ» … «Rất to», or «½ ô li», «1 ô li · cỡ nhỏ» … «4 ô li» on «Vở ô li».</summary>
         public static List<ChoiceList.Item> SizeItems(bool oli)
         {
             var items = new List<ChoiceList.Item>();
-            foreach (var s in Catalog.TextSizes) items.Add(new ChoiceList.Item { Id = s[0], Text = oli ? Catalog.OliSizeLabel(s[0], true) : s[1] });
+            foreach (var s in oli ? Catalog.OliSizes : Catalog.TextSizes) items.Add(new ChoiceList.Item { Id = s[0], Text = s[1] });
             return items;
         }
 
@@ -614,7 +622,7 @@ namespace PhanTrang
             var box = PartOf(parts, which);
             bool fonts = which == "font";
             var items = fonts ? FontItems(Fonts.Installed()) : SizeItems(Oli);
-            var list = new ChoiceList(k, items, fonts ? Settings.TextFont : Settings.TextSize, fonts);
+            var list = new ChoiceList(k, items, fonts ? Settings.TextFont : ChosenSize(Oli), fonts);
             var screen = Screen.FromControl(this).WorkingArea;
             var under = PointToScreen(new Point(box.X, box.Bottom + S(4)));
             int room = Math.Max(S(160), Math.Max(screen.Bottom - under.Y, PointToScreen(new Point(0, box.Y)).Y - screen.Top) - S(12));

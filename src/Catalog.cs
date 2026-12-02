@@ -377,26 +377,35 @@ namespace PhanTrang
         /// <summary>Text height as a fraction of the screen height.</summary>
         public static readonly string[][] TextSizes =
         {
-            new[] { "s", "Nhỏ", "0.034", "1" }, new[] { "m", "Vừa", "0.048", "2" }, new[] { "l", "To", "0.064", "3" }, new[] { "xl", "Rất to", "0.085", "4" },
+            new[] { "s", "Nhỏ", "0.034" }, new[] { "m", "Vừa", "0.048" }, new[] { "l", "To", "0.064" }, new[] { "xl", "Rất to", "0.085" },
         };
 
-        /// <summary>On «Vở ô li» (YC-052) a size is the height of the small letters in ô li: Nhỏ 1, Vừa 2, To 3, Rất to 4.</summary>
-        public static int OliRowsOf(string size)
+        /// <summary>
+        /// The sizes on «Vở ô li» (YC-052, YC-057): id = how many ô li the small letters are tall, the name in the size list,
+        /// the short name in the size box. 1 and 2 ô li are the two sizes of the model letters (cỡ nhỏ, cỡ vừa).
+        /// </summary>
+        public static readonly string[][] OliSizes =
         {
-            var row = Find(TextSizes, size);
-            int n;
-            return row != null && row.Length > 3 && int.TryParse(row[3], out n) ? n : 2;
-        }
-        public static int OliRows { get { return OliRowsOf(Settings.TextSize); } }
+            new[] { "0.5", "½ ô li", "½ ô li" }, new[] { "1", "1 ô li · cỡ nhỏ", "1 ô li" }, new[] { "2", "2 ô li · cỡ vừa", "2 ô li" }, new[] { "4", "4 ô li", "4 ô li" },
+        };
 
-        /// <summary>The size's name on «Vở ô li»: «2 ô li»; long: «2 ô li · cỡ vừa» (the two sizes of the model letters).</summary>
-        public static string OliSizeLabel(string size, bool longForm)
+        public static bool IsOliSize(string id) { return Find(OliSizes, id) != null; }
+
+        /// <summary>The ô li size for a size chosen before there was one of its own: Nhỏ 1, Vừa 2, To 2 (it was 3 ô li, gone), Rất to 4.</summary>
+        public static string OliSizeFrom(string textSize) { return textSize == "s" ? "1" : textSize == "xl" ? "4" : "2"; }
+
+        /// <summary>How many ô li tall the small letters of an ô li size are (2 if unknown).</summary>
+        public static float OliRowsOf(string oliSize)
         {
-            int n = OliRowsOf(size);
-            string s = n + " ô li";
-            if (longForm && n == 1) s += " · cỡ nhỏ";
-            if (longForm && n == 2) s += " · cỡ vừa";
-            return s;
+            return IsOliSize(oliSize) ? float.Parse(oliSize, System.Globalization.CultureInfo.InvariantCulture) : 2;
+        }
+        public static float OliRows { get { return OliRowsOf(Settings.OliSize); } }
+
+        /// <summary>The ô li size's name: in the size box «2 ô li», in the list «2 ô li · cỡ vừa».</summary>
+        public static string OliSizeLabel(string oliSize, bool longForm)
+        {
+            var row = Find(OliSizes, oliSize) ?? Find(OliSizes, "2");
+            return longForm ? row[1] : row[2];
         }
 
         public static readonly string[][] PointerSizes =

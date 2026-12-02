@@ -140,6 +140,15 @@ namespace PhanTrang
         public static string BoardKind { get { return Text("board", "green"); } set { Put("board", value); } }
         public static string TextFont { get { return Text("textFont", "mali"); } set { Put("textFont", value); } }
         public static string TextSize { get { return Text("textSize", "m"); } set { Put("textSize", value); } }
+        /// <summary>
+        /// The size typed on «Vở ô li» (YC-057): small letters "0.5", "1", "2" or "4" ô li tall. Not chosen yet: from the size
+        /// used before (Nhỏ 1, Vừa 2, To — 3 ô li then — 2, Rất to 4).
+        /// </summary>
+        public static string OliSize
+        {
+            get { string v = Text("oliSize", null); return v != null && Catalog.IsOliSize(v) ? v : Catalog.OliSizeFrom(TextSize); }
+            set { Put("oliSize", value); }
+        }
 
         /// <summary>The stamps shown in "Chấm bài", in catalogue order; all of them if none is chosen.</summary>
         public static List<string> Stamps

@@ -340,9 +340,15 @@ namespace PhanTrang
         }
     }
 
-    /// <summary>One typed line in a handwriting font, drawn as an outline with a soft halo.</summary>
+    /// <summary>One typed line in a handwriting font, drawn as an outline with a soft halo (none on «Vở ô li»).</summary>
     public class TextMark : Mark
     {
+        /// <summary>
+        /// False while the marks of a «Vở ô li» page are drawn (YC-057): no white edge around the letters, so the rulings
+        /// run on right up to the ink. Set by the stage around its drawing (UI thread only).
+        /// </summary>
+        public static bool Halo = true;
+
         public string Text = "";
         public string FontId = "mali";
         public float Px;
@@ -383,7 +389,7 @@ namespace PhanTrang
             {
                 bool darkInk = Color.R * 299 + Color.G * 587 + Color.B * 114 < 140000;
                 var haloColor = darkInk ? Color.FromArgb((int)(170 * Alpha), 255, 255, 255) : Color.FromArgb((int)(90 * Alpha), 0, 0, 0);
-                using (var halo = new Pen(haloColor, Math.Max(2, Px / 10f)) { LineJoin = LineJoin.Round }) g.DrawPath(halo, outline);
+                if (Halo) using (var halo = new Pen(haloColor, Math.Max(2, Px / 10f)) { LineJoin = LineJoin.Round }) g.DrawPath(halo, outline);
                 using (var fill = new SolidBrush(Geo.WithAlpha(Color, Alpha))) g.FillPath(fill, outline);
             }
             bool blinkOn = ((long)(now * 2) & 1) == 0;
@@ -436,6 +442,41 @@ namespace PhanTrang
             float w;
             using (var p = Build(text.Substring(0, n), fontId, px, PointF.Empty, out w))
                 return p.PointCount > 0 ? p.GetBounds().Left : float.NaN;
+        }
+
+        /// <summary>The small letters that sit on the line with nothing above or below: their lowest ink stands on the bold line of «Vở ô li».</summary>
+        public const string BaselineLetters = "aceimnoux";
+
+        static readonly Dictionary<string, float[]> oliInk = new Dictionary<string, float[]>();
+
+        /// <summary>
+        /// The ink of a font's small letters, measured from their drawn outlines (YC-057), in em: [0] how far the lowest ink of
+        /// <see cref="BaselineLetters"/> reaches below the baseline (Dancing Script x: 0.059, Playwrite VN: 0.019), [1] how far
+        /// the top of x reaches above it. Measured once per font. A font without these letters: [0, its x-height].
+        /// </summary>
+        public static float[] OliInk(string fontId)
+        {
+            float[] v;
+            string key = fontId ?? "";
+            if (oliInk.TryGetValue(key, out v)) return v;
+            const float Em = 1000;
+            float baseLine = Baseline(fontId, Em), bottom = float.NaN, top = float.NaN, w;
+            foreach (char c in BaselineLetters)
+                using (var p = Build(c.ToString(), fontId, Em, PointF.Empty, out w))
+                {
+                    if (p.PointCount == 0) continue;
+                    p.Flatten(null, 0.05f);   // the curves themselves, not their control points
+                    var r = p.GetBounds();
+                    if (float.IsNaN(bottom) || r.Bottom > bottom) bottom = r.Bottom;
+                    if (c == 'x') top = r.Top;
+                }
+            float below = float.IsNaN(bottom) ? 0 : (bottom - baseLine) / Em;
+            float above = float.IsNaN(top) ? 0 : (baseLine - top) / Em;
+            if (below < -0.2f || below > 0.3f) below = 0;
+            if (above < 0.2f || above > 0.9f) above = Fonts.XHeight(Fonts.Family(fontId));
+            v = new[] { below, above };
+            oliInk[key] = v;
+            return v;
         }
 
         /// <summary>-1 = main font, otherwise index into Fonts.Fallbacks.</summary>

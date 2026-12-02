@@ -73,7 +73,7 @@ namespace PhanTrang
         };
 
         /// <summary>Settings no longer in this window: changed where they are used (bar «Màu», «Bảng ⌄», typing panel).</summary>
-        public static readonly string[] ElsewhereKeys = { "ink", "board", "penWidth", "textFont", "textSize" };
+        public static readonly string[] ElsewhereKeys = { "ink", "board", "penWidth", "textFont", "textSize", "oliSize" };
 
         public static string[][] RowsOf(string page)
         {

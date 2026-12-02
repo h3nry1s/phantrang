@@ -894,7 +894,9 @@ namespace PhanTrang
                 g.TranslateTransform(inkPanX, inkPanY);
                 g.ScaleTransform(inkZoom, inkZoom);
             }
-            for (int i = from; i < to; i++) if (marks[i].Bounds.IntersectsWith(seen)) marks[i].Draw(g, now);
+            TextMark.Halo = !PlainRulings;   // «Vở ô li»: no white edge cutting the rulings by the letters (YC-057)
+            try { for (int i = from; i < to; i++) if (marks[i].Bounds.IntersectsWith(seen)) marks[i].Draw(g, now); }
+            finally { TextMark.Halo = true; }
             g.Restore(saved);
         }
 
@@ -1041,9 +1043,9 @@ namespace PhanTrang
         /// <summary>The dashed box around the line being typed (page coordinates), empty when not typing.</summary>
         public RectangleF TypingFrame { get { return typingFrame; } }
 
-        // ---- typing on «Vở ô li» (YC-052): letters stand on the bold lines, the small letters 1–4 ô li tall ----
+        // ---- typing on «Vở ô li» (YC-052, YC-057): letters stand on the bold lines, the small letters ½–4 ô li tall ----
 
-        int typingRows;                    // the ô li size asked for with the line being typed (0: none)
+        float typingRows;                  // the ô li size asked for with the line being typed (0: none)
         float placedBaseline = float.NaN;  // the bold line the caret was put on …
         PointF placedCaret;                // … while the caret is still this point
         PointF typingAnchor;               // the line's place before its first letter is lined up (YC-056): the caret
@@ -1051,16 +1053,44 @@ namespace PhanTrang
         /// <summary>Typing follows the lines of the page: the board is «Vở ô li» and «Kẻ dòng khi gõ chữ» is on.</summary>
         public bool OliTyping { get { return TypeLines && Book.OnBoard && Board == "oli"; } }
 
-        /// <summary>The font size (page units, any zoom) whose small letters are 'rows' ô li tall.</summary>
-        public float OliPx(string fontId, int rows) { return Math.Max(1, rows) * Paper.OliCell(RefH) / Fonts.XHeight(Fonts.Family(fontId)); }
+        /// <summary>The page shown is «Vở ô li»: typed letters get no white edge there (YC-057), so the rulings stay whole.</summary>
+        public bool PlainRulings { get { return Book.OnBoard && Board == "oli"; } }
 
-        /// <summary>How far Enter moves on «Vở ô li»: four times the small letters (a whole number of big squares).</summary>
-        public float OliLineStep(int rows) { return 4 * Math.Max(1, rows) * Paper.OliCell(RefH); }
+        static float OliRowsOrOne(float rows) { return rows > 0 ? rows : 1; }
+
+        /// <summary>
+        /// The font size (page units, any zoom) whose small letters are 'rows' ô li tall, counted from the top of the bold line
+        /// they stand on (YC-057): from the lowest ink of a c e i m n o u x up to the top of x, measured on the font itself.
+        /// </summary>
+        public float OliPx(string fontId, float rows)
+        {
+            var ink = TextRuns.OliInk(fontId);
+            return OliRowsOrOne(rows) * Paper.OliCell(RefH) / Math.Max(0.2f, ink[0] + ink[1]);
+        }
+
+        /// <summary>How far Enter moves on «Vở ô li»: four times the small letters, at least one big square (½ and 1 ô li: 4 ô li; 2: 8; 4: 16), so every line stands on a bold line.</summary>
+        public float OliLineStep(float rows) { return 4 * Math.Max(1, OliRowsOrOne(rows)) * Paper.OliCell(RefH); }
+
+        /// <summary>How far (screen px) above the top of the bold line, as drawn, the ink of the small letters ends: they stand on it, none of the ink on the line.</summary>
+        public const float OliInkGap = 0.3f;
+
+        /// <summary>
+        /// Where the baseline of a line in 'fontId' at 'px' goes so that its small letters stand on the bold line at 'rule'
+        /// (YC-057): their lowest ink ends right on top of the line as it is drawn now (the line is one screen pixel high, the
+        /// pixel row its middle rounds to), <see cref="OliInkGap"/> pixel above it, and none of the ink below it.
+        /// </summary>
+        public float OliStand(float rule, string fontId, float px)
+        {
+            float zoom = View.Zoom > 0 ? View.Zoom : 1, pan = View.PanY;
+            double row = Math.Ceiling(rule * zoom + pan - 0.5);   // the pixel row the paper draws the bold line on
+            float inkBottom = (float)((row - OliInkGap - pan) / zoom);
+            return inkBottom - TextRuns.OliInk(fontId)[0] * px;
+        }
 
         /// <summary>The bold line nearest to y (YC-056; on the line: that line), moved down while there is no room above it for capitals and tall letters (2.5 × the small letters).</summary>
-        public float OliBaseline(float y, int rows)
+        public float OliBaseline(float y, float rows)
         {
-            float square = Paper.OliSquare(RefH), first = Paper.OliFirstBold(RefH), need = 2.5f * Math.Max(1, rows) * Paper.OliCell(RefH);
+            float square = Paper.OliSquare(RefH), first = Paper.OliFirstBold(RefH), need = 2.5f * OliRowsOrOne(rows) * Paper.OliCell(RefH);
             int n = (int)Math.Max(0, Math.Floor((y - first) / square + 0.5));
             while (first + n * square - need < -0.01f) n++;
             return first + n * square;
@@ -1088,12 +1118,12 @@ namespace PhanTrang
         /// Where a click at 'at' puts the next line (its top left). On «Vở ô li»: on the bold line nearest the click, at the
         /// bold line down the page nearest it. Otherwise as before: the ruled line under the click (or just above it, lines off).
         /// </summary>
-        public PointF SnapCaret(PointF at, string fontId, float px, int oliRows)
+        public PointF SnapCaret(PointF at, string fontId, float px, float oliRows)
         {
             if (oliRows > 0 && OliTyping)
             {
                 float size = OliPx(fontId, oliRows), baseLine = OliBaseline(at.Y, oliRows);
-                var p = new PointF(OliColumn(at.X), baseLine - TextRuns.Baseline(fontId, size));
+                var p = new PointF(OliColumn(at.X), OliStand(baseLine, fontId, size) - TextRuns.Baseline(fontId, size));   // standing on it (YC-057)
                 placedBaseline = baseLine;
                 placedCaret = p;
                 return p;
@@ -1105,7 +1135,7 @@ namespace PhanTrang
         /// Shows the line being typed, with a blinking caret, at the sheet's caret. oliRows &gt; 0: on «Vở ô li» the
         /// line takes that ô li size (px is not used) and keeps to the lines of the page.
         /// </summary>
-        public void ShowTyping(string text, string fontId, float px, int oliRows = 0)
+        public void ShowTyping(string text, string fontId, float px, float oliRows = 0)
         {
             if (typing == null) typing = new TextMark { ShowCaret = true, Start = Clock.Now };
             else Touch(typing.Bounds);
@@ -1118,7 +1148,7 @@ namespace PhanTrang
                 // the line it was put on (another font or size keeps it), else the line under the caret's letters
                 float wanted = !float.IsNaN(placedBaseline) && at == placedCaret ? placedBaseline : at.Y + TextRuns.Baseline(fontId, px);
                 float baseLine = OliBaseline(wanted, oliRows);
-                at = new PointF(OliColumn(at.X), baseLine - TextRuns.Baseline(fontId, px));
+                at = new PointF(OliColumn(at.X), OliStand(baseLine, fontId, px) - TextRuns.Baseline(fontId, px));
                 Caret = at;
                 placedBaseline = baseLine;
                 placedCaret = at;
@@ -1320,8 +1350,13 @@ namespace PhanTrang
             }
             PaintGuides(g, seen);
             var marks = Current.Marks;
-            for (int i = settled; i < marks.Count; i++) if (marks[i].Bounds.IntersectsWith(seen)) marks[i].Draw(g, now);
-            if (typing != null) typing.Draw(g, now);
+            TextMark.Halo = !PlainRulings;
+            try
+            {
+                for (int i = settled; i < marks.Count; i++) if (marks[i].Bounds.IntersectsWith(seen)) marks[i].Draw(g, now);
+                if (typing != null) typing.Draw(g, now);
+            }
+            finally { TextMark.Halo = true; }
             Pictures.PaintPlacing(g, now);
             g.Restore(saved);
             // then what belongs to the screen, the same size at any zoom
