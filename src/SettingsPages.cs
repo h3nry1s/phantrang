@@ -46,7 +46,7 @@ namespace PhanTrang
         public static readonly string[][] AdvancedRows =
         {
             new[] { "toolbarAlways", "Luôn hiện thanh công cụ", "toolbarAlways", "" },
-            new[] { "toolbarScreens", "Thanh công cụ", "toolbarScreens", "Chỉ một: bảng đi theo thanh, như bản trước" },   // YC-041; segments: ScreensChoices
+            new[] { "toolbarScreens", "Nhiều màn hình", "toolbarScreens", "Chỉ một: bảng đi theo thanh, như bản trước" },   // YC-041; segments: ScreensChoices
             new[] { "labels", "Chữ dưới mỗi nút", "toolbarLabels", "" },
             new[] { "dim", "Thanh mờ khi đang viết", "toolbarDim", "" },
             new[] { "shadow", "Đổ bóng dưới con trỏ", "shadow", "" },
@@ -63,7 +63,7 @@ namespace PhanTrang
         };
 
         /// <summary>
-        /// The two segments of «Thanh công cụ» in Nâng cao (YC-041) and the toolbarScreens value of each: one bar and one
+        /// The two segments of «Nhiều màn hình» in Nâng cao (YC-041) and the toolbarScreens value of each: one bar and one
         /// board per monitor, or a single bar with the board on its monitor (as in 1.4.0). Applied at once while on.
         /// </summary>
         public static readonly string[][] ScreensChoices =

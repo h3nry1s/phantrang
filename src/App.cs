@@ -888,7 +888,7 @@ namespace PhanTrang
         }
 
         /// <summary>
-        /// Cài đặt › Nâng cao › Thanh công cụ changed while on (YC-041): the bars and boards are arranged for the new mode
+        /// Cài đặt › Nâng cao › Nhiều màn hình changed while on (YC-041): the bars and boards are arranged for the new mode
         /// at once, as when the monitors change (<see cref="ScreensRearranged"/>). To «Chỉ một màn hình»: the first board
         /// stays where its bar is and becomes the single one, the others are put away with their pages; to «Mỗi màn hình
         /// một thanh»: every monitor gets its bar and board (its own board back if it had one in this run).

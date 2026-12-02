@@ -133,7 +133,7 @@ namespace PhanTrang
         /// <summary>«Nhiều màn hình» on the Bắt đầu page (YC-041): one bar and one board per monitor, the default since YC-040.</summary>
         internal const string ScreensGuide = "Mỗi màn hình có một thanh và một bảng riêng. Nút trên thanh nào chỉ đổi màn hình đó; riêng Tắt thì tắt cả. "
             + "Chiếu PowerPoint có Presenter View: bấm Chuột trên thanh của laptop để dùng chuột bình thường ở đó. "
-            + "Muốn chỉ một thanh như trước: Cài đặt › Nâng cao › Thanh công cụ.";
+            + "Muốn chỉ một thanh như trước: Cài đặt › Nâng cao › Nhiều màn hình.";
 
         static string K(KeyCombo h, string fallback) { return h.IsNone ? fallback : h.Display.Replace(" + ", "+"); }
 

@@ -4291,7 +4291,7 @@ static class T
             var ids = SettingsPages.AdvancedRows.Select(r => r[0]).ToList();
             Eq(ids.IndexOf("toolbarAlways") + 1, ids.IndexOf("toolbarScreens"), "ngay sau toolbarAlways");
             Eq("reset", ids.Last(), "Đặt lại toàn bộ vẫn cuối");
-            Eq("Thanh công cụ", SettingsPages.Title("toolbarScreens"), "tiêu đề");
+            Eq("Nhiều màn hình", SettingsPages.Title("toolbarScreens"), "tiêu đề");
             Eq("toolbarScreens", SettingsPages.AdvancedRows.First(r => r[0] == "toolbarScreens")[2], "khoá ini");
             Eq("each|one", string.Join("|", SettingsPages.ScreensChoices.Select(c => c[0])), "giá trị");
             Eq("Mỗi màn hình một thanh|Chỉ một màn hình", string.Join("|", SettingsPages.ScreensChoices.Select(c => c[1])), "nhãn đã duyệt");
@@ -4328,7 +4328,7 @@ static class T
                 type.GetMethod("ShowPage").Invoke(win, new object[] { SettingsPages.Advanced });
                 var card = body.Controls[0].Controls.Cast<System.Windows.Forms.Control>().First(c => c.GetType().Name == "SettingsCard");
                 var lines = (List<string>)card.GetType().GetMethod("Rows").Invoke(card, null);
-                Check(lines.Contains("Thanh công cụ | " + SettingsPages.Help("toolbarScreens")), w + " px: có hàng");
+                Check(lines.Contains("Nhiều màn hình | " + SettingsPages.Help("toolbarScreens")), w + " px: có hàng");
                 var over = (List<string>)card.GetType().GetMethod("Overflowing").Invoke(card, null);
                 Check(over.Count == 0, w + " px: chữ tràn: " + string.Join(" / ", over));
                 Func<System.Windows.Forms.Control, IEnumerable<System.Windows.Forms.Control>> all = null;
@@ -4398,7 +4398,7 @@ static class T
             Func<object, string, string> field = (o, n) => (string)o.GetType().GetField(n).GetValue(o);
             string text = string.Join("\n", blocks.Select(b => field(b, "Text") + " " + field(b, "Desc")));
             Check(text.Contains("Nhiều màn hình") && text.Contains("Mỗi màn hình có một thanh"), "có mục mới");
-            Check(text.Contains("Cài đặt › Nâng cao › Thanh công cụ") && text.Contains("Chuột trên thanh của laptop"), "chỉ chỗ đổi và Chuột ở laptop");
+            Check(text.Contains("Cài đặt › Nâng cao › Nhiều màn hình") && text.Contains("Chuột trên thanh của laptop"), "chỉ chỗ đổi và Chuột ở laptop");
             Check(!text.Contains("Màn hình không có thanh dùng chuột bình thường") && !text.Contains("Hai màn hình"), "bỏ chữ cũ");
         });
         try { Directory.Delete(Tmp, true); } catch { }
