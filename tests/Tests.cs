@@ -350,6 +350,70 @@ static class T
             Near(100, ((StampMark)sc.Current.Marks[0]).Center.X, 1e-3, "giữ nguyên");
         });
 
+        Run("YC-051 phông tiểu học: Playwrite VN và Andika nạp được, đứng đầu danh sách, mặc định vẫn Tròn tiểu học", () =>
+        {
+            Eq("Playwrite VN", Fonts.Family("tieuhoc").Name, "họ Chữ tiểu học");
+            Eq("Andika", Fonts.Family("andika").Name, "họ Chữ in cho bé");
+            Eq("tieuhoc,andika,mali,chalk,slant,brush,print", string.Join(",", Catalog.TextFonts.Select(f => f[0])), "thứ tự");
+            Eq("Chữ tiểu học", Catalog.Label(Catalog.TextFonts, "tieuhoc"), "tên");
+            Eq("Chữ in cho bé", Catalog.Label(Catalog.TextFonts, "andika"), "tên");
+            Eq("tieuhoc,tieuhoc,tieuhoc,khac,khac,khac,khac", string.Join(",", Catalog.TextFonts.Select(f => f[2])), "nhóm");
+            var ini = Path.Combine(Tmp, "yc051-ini");
+            Directory.CreateDirectory(ini);
+            Settings.Dir = ini; Settings.Load();
+            try { Eq("mali", Settings.TextFont, "mặc định"); }
+            finally { Settings.Dir = null; Settings.Load(); }
+            float w;
+            using (var p = TextRuns.Build("Tiếng Việt", "tieuhoc", 60, PointF.Empty, out w)) { Check(p.PointCount > 100, "có nét chữ"); Check(w > 100, "có bề rộng"); }
+            using (var p = TextRuns.Build("Tiếng Việt", "andika", 60, PointF.Empty, out w)) Check(p.PointCount > 100, "Andika có nét chữ");
+        });
+        Run("YC-051 mọi phông gõ chữ có đủ 134 chữ cái tiếng Việt có dấu", () =>
+        {
+            const string lower = "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ";
+            string all = lower + lower.ToUpperInvariant();
+            Eq(134, all.Length, "số chữ");
+            foreach (var f in Catalog.TextFonts)
+            {
+                var fam = Fonts.Family(f[0]);
+                Check(fam.Name != "Segoe UI" && fam.Name != "Segoe Script", f[1] + ": không rơi về phông Windows");
+                var missing = all.Where(c => !Fonts.Covers(fam, c)).ToArray();
+                Eq("", new string(missing), f[1] + " thiếu");
+            }
+        });
+        Run("YC-051 tỉ lệ Playwrite VN theo mẫu chữ: chữ cao ≈ 2,5 × thân chữ, g xuống ≈ 1,5 × thân chữ", () =>
+        {
+            var fam = Fonts.Family("tieuhoc");
+            Func<string, RectangleF> ink = s => { using (var p = new System.Drawing.Drawing2D.GraphicsPath()) { p.AddString(s, fam, (int)FontStyle.Regular, 1000, PointF.Empty, StringFormat.GenericTypographic); return p.GetBounds(); } };
+            float baseLine = 1000f * fam.GetCellAscent(FontStyle.Regular) / fam.GetEmHeight(FontStyle.Regular);
+            // the pen runs along the guide lines: the ink of a stroke is half a pen wide on each side of them
+            var x = ink("x"); float pen = x.Bottom - baseLine, xh = baseLine - x.Top - pen;
+            float tall = baseLine - ink("l").Top - pen, cap = baseLine - ink("H").Top - pen, down = ink("g").Bottom - pen - baseLine;
+            Console.WriteLine("         Playwrite VN (em 1000): chân chữ {0:F0}, nửa nét {1:F0}, thân x {2:F0}, l {3:F0} ({4:F2}×), H {5:F0} ({6:F2}×), g xuống {7:F0} ({8:F2}×)", baseLine, pen, xh, tall, tall / xh, cap, cap / xh, down, down / xh);
+            Near(500, xh, 15, "thân chữ = 0,5 em");
+            Near(2.5, tall / xh, 0.1, "l");
+            Near(2.5, cap / xh, 0.1, "H");
+            Near(1.5, down / xh, 0.1, "g");
+        });
+        Run("YC-051 hàng phông/cỡ/màu vừa khung gõ, tên phông không bị cắt", () =>
+        {
+            var asm = typeof(ClassBook).Assembly;
+            var chip = asm.GetType("PhanTrang.ChipRow", true);
+            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            int contentW = (int)chip.GetProperty("ContentWidth", all).GetValue(null), tileW = (int)chip.GetField("FontTileW", all).GetValue(null);
+            float labelPx = (float)chip.GetField("LabelPx", all).GetValue(null);
+            var fit = chip.GetMethod("FitLabelPx", all);
+            int panelW = (int)asm.GetType("PhanTrang.TypePanel", true).GetField("PanelW", all).GetValue(null);
+            Check(contentW <= panelW - 28, "cả hàng " + contentW + " ≤ " + (panelW - 28));
+            float at1 = (float)fit.Invoke(null, new object[] { 1f });
+            Check(at1 >= 7.5f && at1 <= labelPx, "ở 100 % chữ nhãn đọc được: " + at1);
+            foreach (var k in new[] { 0.6f, 0.8f, 1f, 1.25f, 1.5f })
+                using (var label = Fonts.Get("uiSemi", (float)fit.Invoke(null, new object[] { k })))
+                    foreach (var f in Catalog.TextFonts)
+                    {
+                        int need = Ui.Measure(f[1], label).Width, room = (int)Math.Round(tileW * k) - 4;
+                        Check(need <= room, f[1] + " ở " + k + ": cần " + need + ", có " + room);
+                    }
+        });
         Run("chữ có ký hiệu toán được vẽ (phông dự phòng), không bỏ trống", () =>
         {
             float w1, w2;

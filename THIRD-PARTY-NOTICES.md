@@ -13,6 +13,8 @@ Nằm trong `assets/fonts`, kèm văn bản giấy phép của từng phông:
 | Patrick Hand | `OFL-PatrickHand.txt` |
 | Dancing Script | `OFL-DancingScript.txt` |
 | Charm | `OFL-Charm.txt` |
+| Playwrite Việt Nam (`PlaywriteVN-Regular.ttf`) — © 2023 The Playwrite Project Authors, https://github.com/TypeTogether/Playwrite | `OFL-PlaywriteVN.txt` |
+| Andika (`Andika-Regular.ttf`) — © 2004–2022 SIL International, https://software.sil.org/andika/ · tên dành riêng "Andika" và "SIL"; tệp kèm theo giữ nguyên, không sửa | `OFL-Andika.txt` |
 
 Giấy phép OFL cho phép đóng gói phông cùng phần mềm, kể cả phần mềm thương mại. Không được bán riêng phông, và bản phông đã sửa không được mang tên gốc.
 

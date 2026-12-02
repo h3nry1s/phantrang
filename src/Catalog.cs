@@ -50,6 +50,8 @@ namespace PhanTrang
             new[] { "slant", "DancingScript.ttf" },
             new[] { "brush", "Charm-Bold.ttf" },
             new[] { "print", "BeVietnamPro-Bold.ttf" },
+            new[] { "tieuhoc", "PlaywriteVN-Regular.ttf" },   // Playwrite Việt Nam: the primary-school model letters (YC-051)
+            new[] { "andika", "Andika-Regular.ttf" },         // Andika: clear print letters for young readers (unmodified: reserved name)
         };
 
         [System.Runtime.InteropServices.DllImport("gdi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -206,10 +208,11 @@ namespace PhanTrang
             new[] { "oli", "Vở ô li" }, new[] { "grid", "Giấy ô vuông" }, new[] { "lines", "Giấy kẻ dòng" },
         };
 
+        /// <summary>Fonts for typing: id, name, group ("tieuhoc" = for primary school, listed first; "khac" = the others).</summary>
         public static readonly string[][] TextFonts =
         {
-            new[] { "chalk", "Chữ phấn" }, new[] { "mali", "Tròn tiểu học" }, new[] { "slant", "Nét nghiêng" },
-            new[] { "brush", "Bút lông" }, new[] { "print", "Chữ in rõ" },
+            new[] { "tieuhoc", "Chữ tiểu học", "tieuhoc" }, new[] { "andika", "Chữ in cho bé", "tieuhoc" }, new[] { "mali", "Tròn tiểu học", "tieuhoc" },
+            new[] { "chalk", "Chữ phấn", "khac" }, new[] { "slant", "Nét nghiêng", "khac" }, new[] { "brush", "Bút lông", "khac" }, new[] { "print", "Chữ in rõ", "khac" },
         };
 
         /// <summary>Text height as a fraction of the screen height.</summary>

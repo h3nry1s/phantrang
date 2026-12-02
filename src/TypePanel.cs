@@ -322,24 +322,50 @@ namespace PhanTrang
 
         static readonly string[] ChalkColors = { "white", "yellow", "pink", "blue", "red", "purple" };
 
+        /// <summary>Width of one font tile and the gap after it, at 100 % (7 fonts since YC-051: narrower tiles until YC-053 replaces this row).</summary>
+        public const int FontTileW = 70, FontTileGap = 6;
+        /// <summary>Size of the tile labels at 100 %.</summary>
+        public const float LabelPx = 11.5f;
+
+        /// <summary>The label size at scale k: <see cref="LabelPx"/>, smaller when a name would not fit its tile (GDI rounds tiny fonts up).</summary>
+        public static float FitLabelPx(float k)
+        {
+            float px;
+            if (fitted.TryGetValue(k, out px)) return px;
+            px = LabelPx * k;
+            int room = (int)Math.Round(FontTileW * k) - 4;
+            for (int i = 0; i < 12; i++)
+            {
+                int widest = 0;
+                using (var f = Fonts.Get("uiSemi", px)) foreach (var t in Catalog.TextFonts) widest = Math.Max(widest, Ui.Measure(t[1], f).Width);
+                if (widest <= room) break;
+                px *= Math.Max(0.8f, Math.Min(0.97f, room / (float)widest));
+            }
+            fitted[k] = px;
+            return px;
+        }
+        static readonly Dictionary<float, float> fitted = new Dictionary<float, float>();
+        /// <summary>Width the row needs at 100 %: font tiles, size segments, chalk colours.</summary>
+        public static int ContentWidth { get { return Catalog.TextFonts.Length * (FontTileW + FontTileGap) + 10 + (4 * 56 + 8) + 16 + ChalkColors.Length * 38; } }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             hits.Clear();
             int x = 0, h = Height;
-            using (var label = Fonts.Get("uiSemi", S(12)))
+            using (var label = Fonts.Get("uiSemi", FitLabelPx(k)))
             {
                 foreach (var f in Catalog.TextFonts)
                 {
-                    var r = new Rectangle(x, 2, S(88), h - 4);
+                    var r = new Rectangle(x, 2, S(FontTileW), h - 4);
                     bool on = Settings.TextFont == f[0];
                     Tile(g, r, on, hits.Count == hover);
                     using (var font = Fonts.Get(f[0], S(20)))
                         Ui.Text(g, "Aă", font, Theme.Green, new Rectangle(r.X, r.Y + S(1), r.Width, S(34)), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                     Ui.Text(g, f[1], label, on ? Theme.Green : Theme.Text, new Rectangle(r.X, r.Bottom - S(21), r.Width, S(17)), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                     hits.Add(Tuple.Create(r, "font", f[0]));
-                    x += r.Width + S(6);
+                    x += r.Width + S(FontTileGap);
                 }
                 x += S(10);
                 var seg = new Rectangle(x, S(8), S(4 * 56 + 8), h - S(16));
