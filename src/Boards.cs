@@ -313,6 +313,24 @@ namespace PhanTrang
         /// <summary>The board where the left button went down and is still held, or null.</summary>
         public MonitorBoard Held { get; private set; }
         public bool Each { get; private set; }
+        /// <summary>The board of the «one» mode (the first made): the single bar is its bar.</summary>
+        public MonitorBoard First { get { return first; } }
+        /// <summary>Every board made in this run, also those put away (a monitor unplugged, or the «one» mode).</summary>
+        public IList<MonitorBoard> Made { get { return made.AsReadOnly(); } }
+
+        /// <summary>The one-time tip on a second monitor's bar (YC-041): bold yellow lead, then plain words, as every bar tip.</summary>
+        public static readonly string[][] ScreensTip = { new[] { "Mỗi màn hình", "có thanh riêng" }, new[] { "Cài đặt › Nâng cao", "để đổi" } };
+
+        /// <summary>
+        /// The bar that shows the one-time tip «Mỗi màn hình có thanh riêng» (YC-041), or null: only in the «each» mode,
+        /// with two monitors or more, never shown before ('seen' = Settings.HintSeen("screens")), and on a monitor
+        /// other than the main one (the bar a teacher coming from 1.4.0 has not seen before).
+        /// </summary>
+        public static MonitorBoard ScreensHintBoard(IList<MonitorBoard> shown, MonitorBoard main, bool each, int seen)
+        {
+            if (!each || seen > 0 || shown == null || shown.Count < 2) return null;
+            return shown.FirstOrDefault(b => b != main);
+        }
 
         /// <summary>Monitors in a steady order: the main one (holding (0, 0)) first, then left to right, top to bottom.</summary>
         public static List<ScreenInfo> Order(IEnumerable<ScreenInfo> screens)

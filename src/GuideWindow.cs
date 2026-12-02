@@ -130,6 +130,11 @@ namespace PhanTrang
             if (next.Parent != null) LayoutFoot((Panel)next.Parent);
         }
 
+        /// <summary>«Nhiều màn hình» on the Bắt đầu page (YC-041): one bar and one board per monitor, the default since YC-040.</summary>
+        internal const string ScreensGuide = "Mỗi màn hình có một thanh và một bảng riêng. Nút trên thanh nào chỉ đổi màn hình đó; riêng Tắt thì tắt cả. "
+            + "Chiếu PowerPoint có Presenter View: bấm Chuột trên thanh của laptop để dùng chuột bình thường ở đó. "
+            + "Muốn chỉ một thanh như trước: Cài đặt › Nâng cao › Thanh công cụ.";
+
         static string K(KeyCombo h, string fallback) { return h.IsNone ? fallback : h.Display.Replace(" + ", "+"); }
 
         static List<GuideView.Block> Content(string id)
@@ -154,7 +159,7 @@ namespace PhanTrang
                     row("more", "Nút Thêm", "Chứa các nút ít dùng: Chấm bài, Hình, Ảnh (khi đang mở bảng), Làm lại, Xoá bảng, Cập nhật (lấy bản mới từ Microsoft Store). Bấm Thêm, một hàng nút mở ra phía trên.");
                     row("collapse", "Dời và thu gọn thanh", "Giữ 6 chấm ở đầu thanh để kéo đi chỗ khác. Bấm đúp vào 6 chấm (hoặc khay hệ thống › Thu gọn thanh công cụ) khi cần nhìn trọn slide; bấm Mở rộng hoặc bấm đúp lần nữa để hiện lại.");
                     row("gear", "Thanh Gọn hay Đầy đủ", "Vào Cài đặt › Cơ bản › Thanh công cụ. Chọn Đầy đủ thì mọi nút nằm ngay trên thanh, không có nút Thêm.");
-                    row("board", "Hai màn hình", "Kéo thanh công cụ sang màn hình kia: bảng vẽ đi theo thanh. Màn hình không có thanh dùng chuột bình thường.");
+                    row("board", "Nhiều màn hình", ScreensGuide);
                     tip("Chưa nhớ nút nào làm gì? Rê chuột lên nút, tên nút hiện mờ trong chốc lát.");
                     B.Add(new GuideView.Block { Kind = "link", Text = "Chọn thanh Gọn hoặc Đầy đủ trong Cài đặt", Desc = "settings" });
                     break;

@@ -153,6 +153,8 @@ namespace PhanTrang
             gate.BypassKey = Settings.InteractVk;
             UpdateQuickButton();
             if (on) { UpdateInput(); Frame(); }
+            // «Thanh công cụ» changed in Cài đặt › Nâng cao (or Đặt lại toàn bộ) while on: arranged at once, after this call
+            if (on && Settings.EachScreen != (screensNow != null)) Post(ScreensModeChanged);
         }
 
         /// <summary>One board's settings: what all boards share, and its own colour, width and pointer.</summary>
@@ -342,6 +344,9 @@ namespace PhanTrang
                 b.Bar.Show();
                 b.ShowBarUntil = Now + 3;
             }
+            // once ever, with two monitors or more: a light tip on a second monitor's bar, where to go back to one bar (YC-041)
+            var tipBoard = BoardSet.ScreensHintBoard(boards.All, Main, boards.Each, Settings.HintSeen("screens"));
+            if (tipBoard != null) { Settings.MarkHint("screens"); tipBoard.Bar.Coach(BoardSet.ScreensTip); }
             BlankCursor.Apply();
             UpdateInput();
             Win32.timeBeginPeriod(1);
@@ -383,6 +388,10 @@ namespace PhanTrang
                 b.Hide();
                 b.Bar.Hide();
             }
+            // boards put away (a monitor unplugged, or the other «Thanh công cụ» mode): their slide ink goes too, so it
+            // does not come back on the next switch-on; their board pages stay, as on the boards in use
+            foreach (var b in boards.Made)
+                if (!boards.All.Contains(b)) { b.Stage.EndAll(); b.Stage.ClearScreen(); b.Stage.SetBoard("none"); }
             panel.Hide();
             geo.HideAll();
             BlankCursor.Lift();
@@ -876,6 +885,36 @@ namespace PhanTrang
             UpdateInput();
             Restack();
             Refresh();
+        }
+
+        /// <summary>
+        /// Cài đặt › Nâng cao › Thanh công cụ changed while on (YC-041): the bars and boards are arranged for the new mode
+        /// at once, as when the monitors change (<see cref="ScreensRearranged"/>). To «Chỉ một màn hình»: the first board
+        /// stays where its bar is and becomes the single one, the others are put away with their pages; to «Mỗi màn hình
+        /// một thanh»: every monitor gets its bar and board (its own board back if it had one in this run).
+        /// </summary>
+        void ScreensModeChanged()
+        {
+            if (!on || Settings.EachScreen == (screensNow != null)) return;
+            var typing = typePanel != null && !typePanel.IsDisposed && typePanel.Visible ? TypeBoard : null;
+            BoardSet.Changes ch;
+            if (Settings.EachScreen)
+            {
+                screensNow = Win32.Screens();
+                Settings.MoveOldBarPlace(BarPlace.Key(screensNow[0].Bounds));
+                ch = Place(screensNow[0]);
+            }
+            else
+            {
+                screensNow = null;
+                var single = boards.First;
+                var mouseScreen = Win32.ScreenAtCursor();
+                single.Bar.Unpin();
+                single.Bar.Follow(mouseScreen);
+                ch = Place(BoardScreen.Choose(single.Bar.HasMonitor, single.Bar.Monitor, mouseScreen));
+            }
+            Log.Write("đổi chế độ thanh công cụ khi đang bật: " + Settings.ToolbarScreens + ", " + boards.All.Count + " bảng");
+            ScreensRearranged(ch, typing);
         }
 
         void Frame()

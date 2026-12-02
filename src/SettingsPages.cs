@@ -46,6 +46,7 @@ namespace PhanTrang
         public static readonly string[][] AdvancedRows =
         {
             new[] { "toolbarAlways", "Luôn hiện thanh công cụ", "toolbarAlways", "" },
+            new[] { "toolbarScreens", "Thanh công cụ", "toolbarScreens", "Chỉ một: bảng đi theo thanh, như bản trước" },   // YC-041; segments: ScreensChoices
             new[] { "labels", "Chữ dưới mỗi nút", "toolbarLabels", "" },
             new[] { "dim", "Thanh mờ khi đang viết", "toolbarDim", "" },
             new[] { "shadow", "Đổ bóng dưới con trỏ", "shadow", "" },
@@ -57,8 +58,18 @@ namespace PhanTrang
             new[] { "interactKeeps", "Con trỏ khi giữ phím", "interactKeeps", "" },
             new[] { "quickButton", "Nút bật nhanh ở góc màn hình", "quickButton", "" },
             new[] { "autoUpdate", "Tự cập nhật", "autoUpdate", "Tải bản mới ngầm, cài khi tắt app" },   // only a Store copy (YC-036)
-            new[] { "places", "Đặt lại vị trí thanh", "toolbarX toolbarY toolbarScreen typeX typeY typeSize", "" },
+            new[] { "places", "Đặt lại vị trí thanh", "toolbarX toolbarY toolbarScreen toolbar.* typeX typeY typeSize", "" },
             new[] { "reset", "Đặt lại toàn bộ cài đặt", "", "Mở cùng Windows giữ nguyên" },
+        };
+
+        /// <summary>
+        /// The two segments of «Thanh công cụ» in Nâng cao (YC-041) and the toolbarScreens value of each: one bar and one
+        /// board per monitor, or a single bar with the board on its monitor (as in 1.4.0). Applied at once while on.
+        /// </summary>
+        public static readonly string[][] ScreensChoices =
+        {
+            new[] { "each", "Mỗi màn hình một thanh" },
+            new[] { "one", "Chỉ một màn hình" },
         };
 
         /// <summary>Settings no longer in this window: changed where they are used (bar «Màu», «Bảng ⌄», typing panel).</summary>

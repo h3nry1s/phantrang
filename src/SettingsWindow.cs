@@ -274,6 +274,9 @@ namespace PhanTrang
 
             // ---- Nâng cao ----
             d["toolbarAlways"] = p => p.Row(T("toolbarAlways"), H("toolbarAlways"), Switch(Settings.ToolbarAlways, v => Settings.ToolbarAlways = v));
+            var screenModes = SettingsPages.ScreensChoices.Select(c => c[0]).ToArray();
+            d["toolbarScreens"] = p => p.Row(T("toolbarScreens"), H("toolbarScreens"), Segments(SettingsPages.ScreensChoices.Select(c => c[1]).ToArray(),
+                Math.Max(0, Array.IndexOf(screenModes, Settings.ToolbarScreens)), i => Settings.ToolbarScreens = screenModes[i]));   // while on: the app arranges the bars at once
             d["labels"] = p => p.Row(T("labels"), H("labels"), Switch(Settings.ToolbarLabels, v => Settings.ToolbarLabels = v));
             d["dim"] = p => p.Row(T("dim"), H("dim"), SegmentsNumber(new[] { 0.0, 0.15, 0.3, 0.55 }, new[] { "Ẩn", "Rất mờ", "Mờ", "Hơi mờ" }, Settings.ToolbarDim, 2, v => Settings.ToolbarDim = v));
             d["shadow"] = p => p.Row(T("shadow"), H("shadow"), Switch(Settings.Shadow, v => Settings.Shadow = v));
@@ -360,7 +363,7 @@ namespace PhanTrang
         {
             p.Title("Giới thiệu", SettingsPages.Subtitle(SettingsPages.About));
             p.Row("Phấn Trắng " + VersionText, "Miễn phí, không quảng cáo", Chip("Kiểm tra bản mới", app.CheckForUpdate));   // the same as «Thêm» › Cập nhật; never throws
-            p.Row("Hướng dẫn", "Thanh công cụ, Lớp học, phóng to, hai màn hình", Chip("Mở", app.ShowGuide));
+            p.Row("Hướng dẫn", "Thanh công cụ, Lớp học, phóng to, nhiều màn hình", Chip("Mở", app.ShowGuide));
             p.Row("Thư mục cài đặt", FolderText, Chip("Mở", () =>
             {
                 try { Directory.CreateDirectory(Settings.Dir); Process.Start(Settings.Dir); }
