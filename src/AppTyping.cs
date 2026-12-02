@@ -95,9 +95,12 @@ namespace PhanTrang
         }
 
         /// <summary>Hides the typing panel; a line typed but not yet put down goes onto the page.</summary>
-        void CloseTyping()
+        void CloseTyping() { CloseTyping(TypeBoard); }
+
+        /// <summary>The same for board 'b' (the one typed on, even when its monitor has just gone away: YC-043).</summary>
+        void CloseTyping(MonitorBoard b)
         {
-            var st = TypeBoard.Stage;
+            var st = b.Stage;
             if (typePanel != null && !typePanel.IsDisposed)
             {
                 if (typePanel.Typed.Trim().Length > 0) st.CommitTyping();

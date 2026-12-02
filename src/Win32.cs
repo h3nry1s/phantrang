@@ -37,6 +37,8 @@ namespace PhanTrang
     {
         public RECT Bounds, Work;
         public double Scale;
+        /// <summary>The display's name (such as DISPLAY2):the same monitor after Win+P or a new resolution, though its area changed. Null when not known.</summary>
+        public string Device;
     }
 
     public delegate IntPtr LowLevelProc(int code, IntPtr wParam, IntPtr lParam);
@@ -161,7 +163,7 @@ namespace PhanTrang
 
         // ---- monitors ----
         [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
-        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFOEX info);
         [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint x, out uint y);
 
         /// <summary>The monitor at (x, y), or the nearest one.</summary>
@@ -172,9 +174,9 @@ namespace PhanTrang
 
         static ScreenInfo Describe(IntPtr handle)
         {
-            var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+            var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf(typeof(MONITORINFOEX)) };
             GetMonitorInfo(handle, ref mi);
-            var s = new ScreenInfo { Bounds = mi.rcMonitor, Work = mi.rcWork, Scale = 1 };
+            var s = new ScreenInfo { Bounds = mi.rcMonitor, Work = mi.rcWork, Scale = 1, Device = string.IsNullOrEmpty(mi.szDevice) ? null : mi.szDevice };
             try
             {
                 uint dx, dy;
@@ -194,6 +196,17 @@ namespace PhanTrang
         /// </summary>
         public static System.Collections.Generic.List<ScreenInfo> Screens()
         {
+            var list = ScreensFound();
+            if (list.Count == 0) list.Add(ScreenAt(0, 0));
+            return list;
+        }
+
+        /// <summary>
+        /// Like <see cref="Screens"/>, but empty when Windows names no monitor of a real size (a moment while Win+P
+        /// switches): the periodic look of YC-043 then changes nothing.
+        /// </summary>
+        public static System.Collections.Generic.List<ScreenInfo> ScreensFound()
+        {
             var handles = new System.Collections.Generic.List<IntPtr>();
             MonitorVisitor visit = (m, hdc, r, d) => { handles.Add(m); return true; };
             try { EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, visit, IntPtr.Zero); }
@@ -205,7 +218,6 @@ namespace PhanTrang
                 var s = Describe(h);
                 if (s.Bounds.Width > 0 && s.Bounds.Height > 0) list.Add(s);
             }
-            if (list.Count == 0) list.Add(ScreenAt(0, 0));
             return BoardSet.Order(list);
         }
 
@@ -242,8 +254,15 @@ namespace PhanTrang
     [StructLayout(LayoutKind.Sequential)]
     public struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData, flags, time; public IntPtr dwExtraInfo; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    public struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+    /// <summary>MONITORINFOEX: a monitor's area, work area and display name.</summary>
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct MONITORINFOEX
+    {
+        public int cbSize;
+        public RECT rcMonitor, rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice;
+    }
 
     /// <summary>POINTS: a point packed in two shorts (desktop pixels; negative on a monitor left of or above the main one).</summary>
     [StructLayout(LayoutKind.Sequential)]

@@ -11,7 +11,7 @@ namespace PhanTrang
     /// <summary>
     /// The running app: it waits in the tray, and while switched on it covers the monitors with see-through layers,
     /// shows the toolbars, hides the Windows pointer behind its own, and turns clicks into chalk, ink, stamps and text.
-    /// «Mỗi màn hình một thanh» (toolbarScreens=each, the default since YC-040): every monitor found when switched on
+    /// «Mỗi màn hình một thanh» (toolbarScreens=each, the default since YC-040): every monitor (also one plugged in while on)
     /// has its own board and its own toolbar (<see cref="BoardSet"/>, <see cref="MonitorBoard.Bar"/>); a press goes to
     /// the board under it, a press on a bar to that bar's board. «Chỉ một màn hình» (one): a single bar, and the board on
     /// its monitor, as in 1.4.0. This part holds the on/off switch, the frame loop and the mouse handling; the toolbars,
@@ -39,7 +39,9 @@ namespace PhanTrang
         bool menuOpen, dialogOpen, windowsPointer;
         bool rightHeld;
         bool pinchCoached;                             // the two-finger hint was considered this run
-        List<ScreenInfo> screensNow;                   // the monitors when switched on, in the «each» mode
+        List<ScreenInfo> screensNow;                   // the monitors now, in the «each» mode (read when switched on, then looked at again: YC-043)
+        double lastScreenLook;                         // when the monitors were last looked at (once a second while on)
+        bool placing;                                  // the boards are being put on their monitors (Place is not entered again)
         ToolState savedTools;                          // the tool choices as last saved (to see what Cài đặt changed)
         MonitorBoard savingFrom;                       // the board whose tools are being saved right now
         MonitorBoard geoBoard;                         // the board a line along a ruler is drawn on
@@ -97,6 +99,8 @@ namespace PhanTrang
 
             SetUpTray();
             SystemEvents.SessionEnding += (s, e) => BlankCursor.Reset();
+            // a monitor plugged in or out, Win+P, a new resolution: may come on another thread, so only queued here (YC-043)
+            SystemEvents.DisplaySettingsChanged += (s, e) => Post(LookAtScreens);
             Settings.Changed += ApplySettings;
             ApplySettings();
             quick.Clicked += () => Post(TurnOn);
@@ -308,7 +312,7 @@ namespace PhanTrang
             }
             Usage.Count("on");
             on = true;
-            // the monitors now, for the «each» mode (read only here: cắm/tháo màn while on is YC-043)
+            // the monitors now, for the «each» mode (looked at again while on: LookAtScreens)
             screensNow = Settings.EachScreen ? Win32.Screens() : null;
             windowsPointer = false;
             if (screensNow != null)
@@ -316,11 +320,7 @@ namespace PhanTrang
                 // every monitor has its own bar and board; each bar's place and each monitor's mode were kept for that monitor
                 Settings.MoveOldBarPlace(BarPlace.Key(screensNow[0].Bounds));
                 Place(screensNow[0]);
-                foreach (var b in boards.All)
-                {
-                    var t = Settings.ScreenTool(b.Key);
-                    if (t != null && t != b.Tools.Tool) { b.Tools.Tool = t; if (BarPress.WritingTools.Contains(t)) b.Tools.WriteTool = t; }
-                }
+                foreach (var b in boards.All) KeptMode(b);
             }
             else
             {
@@ -346,7 +346,7 @@ namespace PhanTrang
             UpdateInput();
             Win32.timeBeginPeriod(1);
             rawMouse.Start();
-            lastFrame = lastMoved = lastGateCheck = Now;
+            lastFrame = lastMoved = lastGateCheck = lastScreenLook = Now;
             frames.Start();
             SetTrayIcon(true);
             quick.Hide();
@@ -786,30 +786,96 @@ namespace PhanTrang
         /// <summary>
         /// Puts the boards on their monitors: in the «one» mode the single board on the toolbar's monitor (it moves
         /// only when the bar is dropped on another one, or its monitor was unplugged and the bar went back to the
-        /// main one); in the «each» mode one board per monitor found when switched on ('bar' is then the main
+        /// main one); in the «each» mode one board per monitor now ('bar' is then the main
         /// monitor), each with its bar pinned inside its monitor. A board that moves first ends its press and leaves
         /// its frozen screen (the picture belongs to the old monitor).
         /// </summary>
         BoardSet.Changes Place(ScreenInfo bar)
         {
-            bool each = screensNow != null;
-            var ch = boards.Arrange(each ? (IList<ScreenInfo>)screensNow : new[] { bar }, each, bar, LeaveMonitor);
-            foreach (var b in ch.Gone) b.Bar.Hide();
-            if (each) foreach (var b in boards.All) b.Bar.Pin(b.Screen);   // the bar follows its board's monitor (its area, work area, DPI)
-            foreach (var b in ch.Added)
+            // leaving a frozen screen may repaint, and a repaint places the boards: not again from inside
+            if (placing) return new BoardSet.Changes();
+            placing = true;
+            try
             {
-                ApplyBoard(b);
-                if (on) { b.Show(); b.Bar.Show(); b.ShowBarUntil = Now + 3; }
+                bool each = screensNow != null;
+                var ch = boards.Arrange(each ? (IList<ScreenInfo>)screensNow : new[] { bar }, each, bar, LeaveMonitor);
+                foreach (var b in ch.Gone) b.Bar.Hide();
+                if (each) foreach (var b in boards.All) b.Bar.Pin(b.Screen);   // the bar follows its board's monitor (its area, work area, DPI)
+                foreach (var b in ch.Added)
+                {
+                    ApplyBoard(b);
+                    if (on) { b.Show(); b.Bar.Show(); b.ShowBarUntil = Now + 3; }
+                }
+                foreach (var b in ch.Moved) b.ApplyTools();   // the eraser's circle follows the new monitor's height
+                work = Main.Screen.Work; screenScale = Main.Screen.Scale;
+                return ch;
             }
-            foreach (var b in ch.Moved) b.ApplyTools();   // the eraser's circle follows the new monitor's height
-            work = Main.Screen.Work; screenScale = Main.Screen.Scale;
-            return ch;
+            finally { placing = false; }
         }
 
         void LeaveMonitor(MonitorBoard b)
         {
             if (b.LeftHeld) b.Stage.Look.Held = false;
+            if (geoBoard == b) { b.Stage.EndAll(); geoBoard = null; }   // a line along a ruler ends there too
             ExitFreeze(b, false);
+        }
+
+        /// <summary>
+        /// The mode a board starts in, in the «each» mode: the one kept for its monitor (owner 02/12: each monitor keeps
+        /// its mode). With nothing kept, the tools saved last time stay.
+        /// </summary>
+        void KeptMode(MonitorBoard b)
+        {
+            var t = Settings.ScreenTool(b.Key);
+            if (t != null && t != b.Tools.Tool) { b.Tools.Tool = t; if (BarPress.WritingTools.Contains(t)) b.Tools.WriteTool = t; }
+        }
+
+        /// <summary>
+        /// Looks at the monitors again («each» mode, while on): on DisplaySettingsChanged and once a second from
+        /// <see cref="Frame"/> (the event comes late or not at all with some docks). A monitor plugged in gets its bar and
+        /// board (its own board back if it was there before in this run); a monitor taken away hides its bar and board
+        /// but keeps the board (<see cref="BoardSet.Arrange"/>); a new resolution of the same monitor keeps the pages.
+        /// A moment with no monitor (Win+P switching) changes nothing.
+        /// </summary>
+        void LookAtScreens()
+        {
+            if (!on || screensNow == null) return;
+            lastScreenLook = Now;
+            var found = Win32.ScreensFound();
+            if (!BoardSet.ScreensChanged(screensNow, found)) return;
+            screensNow = found;
+            Log.Write("màn hình thay đổi: " + found.Count + " màn");
+            var typing = typePanel != null && !typePanel.IsDisposed && typePanel.Visible ? TypeBoard : null;
+            var ch = Place(found[0]);
+            ScreensRearranged(ch, typing);
+        }
+
+        /// <summary>
+        /// After the monitors changed while on: the typing panel of a monitor gone puts its line down on that board and
+        /// closes; a board back (or new) starts in the mode kept for its monitor, never with the hand at 100 %; the
+        /// typing panel follows its monitor's new work area. The «Lớp học» panel finds its own way back to the main
+        /// monitor (<see cref="PanelLayout.Resolve"/>). 'typing' is the board typed on before, or null.
+        /// </summary>
+        void ScreensRearranged(BoardSet.Changes ch, MonitorBoard typing)
+        {
+            foreach (var b in ch.Gone)
+            {
+                if (b == typing) { CloseTyping(b); typing = null; }
+                if (typeBoard == b) typeBoard = null;
+                b.Stage.Look.Held = false;
+            }
+            foreach (var b in ch.Added)
+            {
+                KeptMode(b);
+                if (b.Tools.Tool == "pan" && !b.Zoom.Zoomed) b.Tools.Tool = b.Tools.ToolBeforePan ?? "pointer";
+                b.ApplyTools();
+            }
+            if (typing != null && ch.Moved.Contains(typing)) OpenTyping(typing);
+            else if (ch.Moved.Count > 0) RefreshTyping();
+            foreach (var b in ch.Moved) b.ShowBarUntil = Math.Max(b.ShowBarUntil, Now + 1.5);
+            UpdateInput();
+            Restack();
+            Refresh();
         }
 
         void Frame()
@@ -822,11 +888,13 @@ namespace PhanTrang
             WatchGate(now);
             CheckStuckButtons(now);
             if (!on) return;
+            // once a second, a look at the monitors (no timer of its own: the frames run anyway while on)
+            if (screensNow != null && now - lastScreenLook >= 1) { lastScreenLook = now; Post(LookAtScreens); }
             FollowPage();
 
             // «one»: the board stays on the toolbar's monitor: it moves only when the bar is dropped on another one
-            // (or its monitor was unplugged and the bar went back to the main one); «each»: the monitors found when
-            // switched on, each bar on its own
+            // (or its monitor was unplugged and the bar went back to the main one); «each»: every monitor now (looked at
+            // again once a second), each bar on its own
             BoardSet.Changes placed;
             if (screensNow != null) placed = Place(screensNow[0]);
             else

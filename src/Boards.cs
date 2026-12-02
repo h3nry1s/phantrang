@@ -280,13 +280,15 @@ namespace PhanTrang
     /// The boards over the monitors: one per monitor («Mỗi màn hình một thanh», each), or a single one on the
     /// toolbar's monitor that moves with it (one, as before). Finds the board under a point and follows a press of
     /// the left button: a line belongs to the board it began on and ends where the mouse leaves that monitor.
-    /// A board taken off a monitor is kept by the monitor's area, so it comes back with its pages.
+    /// A board taken off a monitor is kept until the app quits, so it comes back with its pages when that monitor does
+    /// (<see cref="Match"/>).
     /// </summary>
     public sealed class BoardSet
     {
         readonly Func<MonitorBoard> make;
         readonly MonitorBoard first;
-        readonly Dictionary<string, MonitorBoard> kept = new Dictionary<string, MonitorBoard>(StringComparer.Ordinal);
+        /// <summary>Every board made in this run, shown or not: a board whose monitor went away waits here for it (YC-043).</summary>
+        readonly List<MonitorBoard> made = new List<MonitorBoard>();
         List<MonitorBoard> shown = new List<MonitorBoard>();
 
         /// <summary>What <see cref="Arrange"/> changed: boards now shown that were not before, and boards no longer shown.</summary>
@@ -299,6 +301,7 @@ namespace PhanTrang
         {
             this.make = make;
             first = make();
+            made.Add(first);
             shown.Add(first);
             Main = first;
         }
@@ -360,15 +363,13 @@ namespace PhanTrang
             else
             {
                 int barAt = IndexAt(plan, bar.Bounds.Left + bar.Bounds.Width / 2, bar.Bounds.Top + bar.Bounds.Height / 2);
-                // the board used so far stays with the toolbar's monitor, so nothing on it is lost
-                if (!kept.Values.Contains(first)) kept[BarPlace.Key((barAt >= 0 ? plan[barAt] : plan.Count > 0 ? plan[0] : bar).Bounds)] = first;
-                foreach (var s in plan)
+                var slots = Match(plan, barAt);
+                for (int i = 0; i < plan.Count; i++)
                 {
-                    string key = BarPlace.Key(s.Bounds);
-                    MonitorBoard b;
-                    if (!kept.TryGetValue(key, out b)) { b = make(); kept[key] = b; }
+                    var b = slots[i];
+                    if (b == null) { b = make(); made.Add(b); }
                     next.Add(b);
-                    places.Add(s);
+                    places.Add(plan[i]);
                 }
             }
             if (next.Count == 0) { next.Add(Main); places.Add(Main.Screen); }   // no monitor at all for a moment: keep what is there
@@ -401,6 +402,58 @@ namespace PhanTrang
             int main = each ? IndexAt(places, bar.Bounds.Left + bar.Bounds.Width / 2, bar.Bounds.Top + bar.Bounds.Height / 2) : 0;
             Main = next[main >= 0 ? main : 0];
             return ch;
+        }
+
+        /// <summary>
+        /// Which board each planned monitor gets back (null: a new one). The board used so far, not yet on any monitor,
+        /// goes on the toolbar's monitor. Then, in this order of trust, a board takes the monitor it was last on: the
+        /// same area on the same display; the same display at another area or resolution (Win+P, display settings,
+        /// rotation: <see cref="MonitorBoard.Cover"/> keeps its pages); the same area on another display (a projector
+        /// plugged where the last one was); without display names, a board in use whose monitor kept its top-left
+        /// corner but changed size. Boards in use are tried before those put away.
+        /// </summary>
+        MonitorBoard[] Match(IList<ScreenInfo> plan, int barAt)
+        {
+            var slots = new MonitorBoard[plan.Count];
+            var used = new HashSet<MonitorBoard>();
+            if (plan.Count > 0 && first.Monitor.Width <= 0) { slots[barAt >= 0 ? barAt : 0] = first; used.Add(first); }
+            var pool = shown.Concat(made.Where(b => !shown.Contains(b))).ToList();
+            var rules = new Func<ScreenInfo, MonitorBoard, bool>[]
+            {
+                (s, b) => b.Screen.Bounds.SameAs(s.Bounds) && !DifferentDisplay(s, b.Screen),
+                (s, b) => Named(s) && s.Device == b.Screen.Device,
+                (s, b) => b.Screen.Bounds.SameAs(s.Bounds),
+                (s, b) => !Named(s) && !Named(b.Screen) && shown.Contains(b) && b.Screen.Bounds.Left == s.Bounds.Left && b.Screen.Bounds.Top == s.Bounds.Top,
+            };
+            foreach (var rule in rules)
+                for (int i = 0; i < plan.Count; i++)
+                {
+                    if (slots[i] != null) continue;
+                    var s = plan[i];
+                    var r = rule;
+                    var b = pool.FirstOrDefault(o => !used.Contains(o) && o.Monitor.Width > 0 && r(s, o));
+                    if (b != null) { slots[i] = b; used.Add(b); }
+                }
+            return slots;
+        }
+
+        static bool Named(ScreenInfo s) { return !string.IsNullOrEmpty(s.Device); }
+        static bool DifferentDisplay(ScreenInfo a, ScreenInfo b) { return Named(a) && Named(b) && a.Device != b.Device; }
+
+        /// <summary>
+        /// Whether the monitors found now ('now', from <see cref="Win32.ScreensFound"/>) call for the boards to be
+        /// arranged again: false when they are those of 'before' (area, work area, DPI, display), and false when none
+        /// of a real size is found (a moment of Win+P switching: nothing changes until the next look).
+        /// </summary>
+        public static bool ScreensChanged(IList<ScreenInfo> before, IList<ScreenInfo> now)
+        {
+            var real = (now ?? new ScreenInfo[0]).Where(s => s.Bounds.Width > 0 && s.Bounds.Height > 0).ToList();
+            if (real.Count == 0) return false;
+            var old = (before ?? new ScreenInfo[0]).ToList();
+            if (old.Count != real.Count) return true;
+            for (int i = 0; i < real.Count; i++)
+                if (!BarPlace.Same(old[i], real[i]) || (old[i].Device ?? "") != (real[i].Device ?? "")) return true;
+            return false;
         }
 
         /// <summary>The board in use on exactly the monitor area 'monitor', or null.</summary>
