@@ -401,7 +401,7 @@ namespace PhanTrang
             return true;
         }
 
-        /// <summary>The frozen screen goes (with everything drawn on it) and the live screen is back, at 100 %.</summary>
+        /// <summary>The frozen screen goes and the live screen is back, at 100 %, with what was drawn on the picture.</summary>
         void ExitFreeze(bool repaint = true)
         {
             if (!Stage.Unfreeze()) return;

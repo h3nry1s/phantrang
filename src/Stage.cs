@@ -158,10 +158,16 @@ namespace PhanTrang
             frozen.Caret = screen.Caret;
         }
 
-        /// <summary>Back to the live screen: the picture and whatever was written on it are thrown away. True if it was frozen.</summary>
+        /// <summary>
+        /// Back to the live screen: the picture is thrown away, but what is written on it stays, on the screen sheet,
+        /// as it was seen at 100 % (the picture is the screen pixel for pixel, so the coordinates are the same), as one
+        /// undoable step there. True if it was frozen.
+        /// </summary>
         public bool Unfreeze()
         {
             if (frozen == null) return false;
+            screen.Replace(frozen.Marks);
+            screen.Caret = frozen.Caret;
             frozen.Dispose();
             frozen = null;
             return true;
@@ -576,7 +582,7 @@ namespace PhanTrang
             repaintAll = true;
         }
 
-        /// <summary>Back to the live screen; the picture and the marks made on it are gone. True if it was frozen.</summary>
+        /// <summary>Back to the live screen at 100 %; the picture goes, the marks made on it stay on the screen. True if it was frozen.</summary>
         public bool Unfreeze()
         {
             if (Book.Frozen == null) return false;

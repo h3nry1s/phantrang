@@ -8,9 +8,9 @@ namespace PhanTrang
 {
     /// <summary>
     /// A still picture of the screen being taught on, taken when the teacher zooms in off the board: it is shown in
-    /// place of the live screen, can be zoomed, moved and written on like a board page, and is thrown away (with
-    /// everything written on it) when the zoom ends. It is never one of the board's pages,
-    /// so nothing written on it stays.
+    /// place of the live screen, can be zoomed, moved and written on like a board page, and is thrown away when the
+    /// zoom ends; what was written on it goes onto the live screen (<see cref="SheetBook.Unfreeze"/>). It is never
+    /// one of the board's pages.
     /// </summary>
     public sealed class FrozenSheet : Sheet, IDisposable
     {

@@ -261,7 +261,7 @@ namespace PhanTrang
                 },
             };
             if (zoomed) row.Add(new ToolButton { Id = "tool:pan", Icon = "hand", Label = "Kéo trang", Tip = "Kéo trang", IconOnly = true, Group = ZoomGroup, On = s.Tool == "pan", Width = 32 });
-            if (s.Frozen) row.Add(new ToolButton { Id = "zoom:exit", Icon = "zoomexit", Label = "Thoát phóng", Tip = "Về màn hình thật, bỏ nét đã vẽ · Esc", Group = ZoomGroup, Width = 84 });
+            if (s.Frozen) row.Add(new ToolButton { Id = "zoom:exit", Icon = "zoomexit", Label = "Thoát phóng", Tip = "Về màn hình thật, giữ nét đã vẽ · Esc", Group = ZoomGroup, Width = 84 });
             return row;
         }
 
@@ -560,7 +560,7 @@ namespace PhanTrang
         void SetBoard(string kind)
         {
             if (kind != "none" && kind != Stage.Board) Usage.Count("board." + kind);
-            ExitFreeze();   // the board replaces the frozen screen: its picture and marks go
+            ExitFreeze();   // the board replaces the frozen screen: its picture goes, its marks stay on the screen sheet
             if (kind == "none" && Settings.Tool == "image") SetTool("pointer");
             if (kind != "none") Settings.BoardKind = kind;
             Stage.SetBoard(kind);

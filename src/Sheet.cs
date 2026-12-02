@@ -74,6 +74,21 @@ namespace PhanTrang
             Push(new Edit { Back = () => Put(gone), Again = () => Take(gone) });
         }
 
+        /// <summary>
+        /// Puts 'marks' in place of everything on the sheet as one undoable step (the ink of the zoomed screen picture
+        /// coming back onto the live screen). False, and no step, if nothing changes.
+        /// </summary>
+        public bool Replace(IEnumerable<Mark> marks)
+        {
+            var before = Marks.ToArray();
+            var after = marks.ToArray();
+            if (before.SequenceEqual(after)) return false;
+            Func<Mark[], bool> set = ms => { Marks.Clear(); Marks.AddRange(ms); return true; };
+            set(after);
+            Push(new Edit { Back = () => set(before), Again = () => set(after) });
+            return true;
+        }
+
         /// <summary>A change already made to a mark in place (a picture moved or turned), so it can be undone.</summary>
         public void Record(Mark m, Action undo, Action redo)
         {
