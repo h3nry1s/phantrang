@@ -46,7 +46,7 @@ namespace PhanTrang
         readonly TeacherApp app;
         readonly Panel sidebar = new Panel(), body = new Panel();
         readonly TryPanel tryIt;
-        Panel tryColumn;
+        Panel tryColumn, tryHeading;
         FlowLayoutPanel page;
         readonly List<RailItem> railItems = new List<RailItem>();
         readonly Dictionary<string, Action<PageBuilder>> fills, rows;
@@ -69,6 +69,7 @@ namespace PhanTrang
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(Px(1120), Px(720));
             MinimumSize = new Size(Px(960), Px(560));
+            FitScreen(Screen.FromPoint(Cursor.Position).WorkingArea);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch (ArgumentException) { }
 
@@ -79,6 +80,8 @@ namespace PhanTrang
             Controls.Add(body);
             Controls.Add(tryColumn = TryColumn());
             Controls.Add(Sidebar());
+            FitTryColumn();
+            Resize += (s, e) => FitTryColumn();
             ShowPage(current);
             body.Resize += (s, e) => { if (Math.Abs(body.Width - builtFor) > 2) ShowPage(current); };   // rows span the page width
             FormClosed += (s, e) => tryIt.Shutdown();
@@ -90,17 +93,42 @@ namespace PhanTrang
         /// <summary>The width of the rows: the page less its margins and a scroll bar's room, so a scroll bar never moves them.</summary>
         int ColumnWidth { get { return Math.Max(Px(420), body.Width - Px(64) - SystemInformation.VerticalScrollBarWidth); } }
 
+        const string TryHint = "Di chuột vào ô dưới để xem con trỏ Chỉ, cỡ thanh công cụ.";
+
+        /// <summary>Never wider or taller than the screen's working area (a 1024 px projector, YC-038).</summary>
+        void FitScreen(Rectangle area)
+        {
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+        }
+
+        /// <summary>
+        /// «Thử ngay» is 300 px when the window has room and shrinks down to 180 px on a narrow screen (1024 px leaves it 188 px),
+        /// so the rows keep the width they need for one line of help (YC-038). Its hint wraps onto as many lines as it needs.
+        /// </summary>
+        void FitTryColumn()
+        {
+            if (tryColumn == null) return;
+            int w = Math.Max(Px(180), Math.Min(Px(300), ClientSize.Width - Px(220) - Px(600)));
+            if (tryColumn.Width != w) tryColumn.Width = w;
+            using (var f = Ui.Caption(k))
+            {
+                int h = Math.Max(Px(72), Px(28) + Ui.Measure(TryHint, f, w - tryColumn.Padding.Horizontal, true).Height + Px(4));
+                if (tryHeading.Height != h) tryHeading.Height = h;
+            }
+            tryHeading.Invalidate();
+        }
+
         /// <summary>The right column of «Cơ bản»: green, a heading, one line on what to do, and the try-it board (YC-022).</summary>
         Panel TryColumn()
         {
             var column = new Panel { Dock = DockStyle.Right, Width = Px(300), Padding = new Padding(Px(18), Px(18), Px(18), Px(18)), BackColor = Theme.Board };
-            var heading = new Panel { Dock = DockStyle.Top, Height = Px(72), BackColor = Theme.Board };
+            var heading = tryHeading = new Panel { Dock = DockStyle.Top, Height = Px(72), BackColor = Theme.Board };
             heading.Paint += (s, e) =>
             {
                 using (var f = Fonts.Get("uiBold", Px(16))) Ui.Text(e.Graphics, "Thử ngay", f, Theme.Chalk, new Rectangle(0, 0, heading.Width, Px(24)), TextFormatFlags.Left);
                 using (var f = Ui.Caption(k))
-                    Ui.Text(e.Graphics, "Di chuột vào ô dưới để xem con trỏ Chỉ, cỡ thanh công cụ.", f, Color.FromArgb(201, 219, 209),
-                        new Rectangle(0, Px(28), heading.Width, Px(40)), TextFormatFlags.Left | TextFormatFlags.WordBreak);
+                    Ui.Text(e.Graphics, TryHint, f, Color.FromArgb(201, 219, 209),
+                        new Rectangle(0, Px(28), heading.Width, heading.Height - Px(28)), TextFormatFlags.Left | TextFormatFlags.WordBreak);
             };
             column.Controls.Add(tryIt);
             column.Controls.Add(heading);

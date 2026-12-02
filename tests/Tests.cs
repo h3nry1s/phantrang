@@ -2836,6 +2836,29 @@ static class T
             Eq(null, SettingsPages.Help("toggleKey"), "phím tắt không còn đoạn hướng dẫn dài");
             Eq("Những thứ thầy cô hay đổi. Mở đầu ở trang này.", SettingsPages.Subtitle(SettingsPages.Basic), "dòng dưới tiêu đề Cơ bản");
         }));
+        Run("màn 1024 px: cửa sổ không rộng hơn màn hình, «Thử ngay» hẹp lại, mỗi hàng vẫn một dòng giải thích (YC-038)", () => inSettingsWindow("yc038-1024", (win, type, body) =>
+        {
+            var hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            float k = (float)type.GetField("k", hidden).GetValue(win);
+            Func<double, int> px = v => (int)Math.Round(v * k);
+            var tryColumn = (System.Windows.Forms.Control)type.GetField("tryColumn", hidden).GetValue(win);
+            var heading = (System.Windows.Forms.Control)type.GetField("tryHeading", hidden).GetValue(win);
+            Eq(px(300), tryColumn.Width, "màn rộng: «Thử ngay» giữ 300 px như thiết kế");
+            type.GetMethod("FitScreen", hidden).Invoke(win, new object[] { new Rectangle(0, 0, px(1024), px(728)) });   // màn 1024×768, trừ thanh tác vụ
+            Check(win.Width <= px(1024) && win.Height <= px(728), "cửa sổ " + win.Size + " nằm trong màn 1024×728");
+            Check(tryColumn.Width >= px(180) && tryColumn.Width < px(300), "«Thử ngay» hẹp lại: " + tryColumn.Width);
+            using (var f = Ui.Caption(k))
+                Check(heading.Height - px(28) >= Ui.Measure((string)type.GetField("TryHint", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null), f, heading.Width, true).Height, "lời dưới «Thử ngay» không bị cắt");
+            foreach (var page in new[] { SettingsPages.Basic, SettingsPages.Advanced, SettingsPages.About })
+            {
+                type.GetMethod("ShowPage").Invoke(win, new object[] { page });
+                var card = body.Controls[0].Controls.Cast<System.Windows.Forms.Control>().First(c => c.GetType().Name == "SettingsCard");
+                var over = (List<string>)card.GetType().GetMethod("Overflowing").Invoke(card, null);
+                Check(over.Count == 0, page + " ở 1024 px: chữ tràn quá một dòng: " + string.Join(" / ", over));
+            }
+            win.Width = px(1180);
+            Eq(px(300), tryColumn.Width, "kéo rộng lại: «Thử ngay» về 300 px");
+        }));
         Run("không kéo lên vô hạn: đổi trang khi đang cuộn vẫn mở ở đầu, vùng cuộn đúng bằng nội dung", () => inSettingsWindow("yc032-cuon", (win, type, body) =>
         {
             var show = type.GetMethod("ShowPage");
