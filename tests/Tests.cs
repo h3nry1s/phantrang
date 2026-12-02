@@ -4257,6 +4257,42 @@ static class T
             }
         });
 
+        Run("YC-045 nét dài vẽ trong một vùng nhỏ chỉ lấy các đoạn chạm vùng: điểm ảnh trong vùng y hệt vẽ cả nét (100% và phóng 2×, bút và bút tô sáng)", () =>
+        {
+            var rnd = new Random(23);
+            foreach (float zoom in new[] { 1f, 2f })
+                foreach (bool hl in new[] { false, true })
+                {
+                    var pen = new PenMark { Color = Color.Red, Width = 6, Highlighter = hl, Done = 0 };
+                    float x = 20, y = 150;
+                    for (int i = 0; i < 160; i++) { x += 2.5f + (float)rnd.NextDouble() * 4; y = Math.Max(10, Math.Min(290, y + (float)(rnd.NextDouble() - 0.5) * 60)); pen.Add(new PointF(x % 600, y)); }
+                    Action<Graphics> view = g =>
+                    {
+                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                        if (zoom != 1) { g.TranslateTransform(-150, -80); g.ScaleTransform(zoom, zoom); }
+                    };
+                    using (var all = new Bitmap(640, 320, PixelFormat.Format32bppPArgb))
+                    {
+                        using (var g = Graphics.FromImage(all)) { view(g); pen.Draw(g, 0); }
+                        int[] a = Pixels(all);
+                        for (int n = 0; n < 12; n++)
+                        {
+                            var clip = new Rectangle(rnd.Next(0, 560), rnd.Next(0, 260), rnd.Next(20, 90), rnd.Next(20, 70));
+                            using (var cut = new Bitmap(640, 320, PixelFormat.Format32bppPArgb))
+                            {
+                                using (var g = Graphics.FromImage(cut)) { g.SetClip(clip); view(g); pen.Draw(g, 0); }
+                                int[] c = Pixels(cut);
+                                for (int yy = clip.Top; yy < clip.Bottom; yy++)
+                                    for (int xx = clip.Left; xx < clip.Right; xx++)
+                                        if (a[yy * 640 + xx] != c[yy * 640 + xx])
+                                            throw new Exception("zoom " + zoom + (hl ? ", bút tô sáng" : "") + ": điểm (" + xx + ", " + yy + ") trong vùng " + clip + " khác");
+                            }
+                        }
+                    }
+                }
+        });
+
         Run("YC-045 nét đang vẽ: vẽ lại từng khung chỉ phần đổi = vẽ lại toàn màn (màn trong suốt, bảng xanh, vở ô li phóng 2×)", () =>
         {
             foreach (var board in new[] { null, "green", "oli" })

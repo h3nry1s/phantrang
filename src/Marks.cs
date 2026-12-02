@@ -175,8 +175,58 @@ namespace PhanTrang
         public override void Draw(Graphics g, double now)
         {
             if (Pts.Count == 0) return;
-            if (!Highlighter) { Geo.Ink(g, Shape(), Color, Width, Alpha); return; }
-            using (var pen = Geo.RoundPen(Geo.WithAlpha(Color, 0.38f * Alpha), LineWidth)) g.DrawPath(pen, Shape());
+            var whole = Shape();
+            var part = Pts.Count > 16 ? Part(whole, g.ClipBounds) : null;
+            try
+            {
+                var path = part ?? whole;
+                if (path.PointCount == 0) return;
+                if (!Highlighter) { Geo.Ink(g, path, Color, Width, Alpha); return; }
+                using (var pen = Geo.RoundPen(Geo.WithAlpha(Color, 0.38f * Alpha), LineWidth)) g.DrawPath(pen, path);
+            }
+            finally { if (part != null) part.Dispose(); }
+        }
+
+        /// <summary>
+        /// Only the pieces of a long line that reach into 'clip' (page units), so a small repaint (the end of the line
+        /// being drawn) does not cost the whole line. The pieces are the very curves of the whole line; where a run is
+        /// cut, its round end lies farther than the line's width from the clip, so the pixels inside are the same.
+        /// Null when every piece is needed.
+        /// </summary>
+        GraphicsPath Part(GraphicsPath whole, RectangleF clip)
+        {
+            var p = whole.PathPoints;   // the start, then 3 points per curve piece
+            int pieces = (p.Length - 1) / 3;
+            if (pieces < 2 || pieces * 3 + 1 != p.Length) return null;
+            var reach = RectangleF.Inflate(clip, LineWidth + 8, LineWidth + 8);
+            GraphicsPath part = null;
+            int run = -1, kept = 0;
+            for (int i = 0; i <= pieces; i++)
+            {
+                if (i < pieces)
+                {
+                    int k = 3 * i;
+                    float l = Math.Min(Math.Min(p[k].X, p[k + 1].X), Math.Min(p[k + 2].X, p[k + 3].X));
+                    float r = Math.Max(Math.Max(p[k].X, p[k + 1].X), Math.Max(p[k + 2].X, p[k + 3].X));
+                    float t = Math.Min(Math.Min(p[k].Y, p[k + 1].Y), Math.Min(p[k + 2].Y, p[k + 3].Y));
+                    float b = Math.Max(Math.Max(p[k].Y, p[k + 1].Y), Math.Max(p[k + 2].Y, p[k + 3].Y));
+                    if (r >= reach.Left && l <= reach.Right && b >= reach.Top && t <= reach.Bottom)
+                    {
+                        if (run < 0) run = i;
+                        kept++;
+                        continue;
+                    }
+                }
+                if (run < 0) continue;
+                if (kept == pieces) return null;
+                var seg = new PointF[3 * (i - run) + 1];
+                Array.Copy(p, 3 * run, seg, 0, seg.Length);
+                if (part == null) part = new GraphicsPath();
+                part.StartFigure();
+                part.AddBeziers(seg);
+                run = -1;
+            }
+            return part ?? new GraphicsPath();
         }
 
         public override bool Hit(PointF p, float r) { return Geo.NearLine(Pts, p, r + LineWidth / 2); }
