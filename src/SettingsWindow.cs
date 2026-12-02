@@ -105,10 +105,16 @@ namespace PhanTrang
         /// «Thử ngay» is 300 px when the window has room and shrinks down to 180 px on a narrow screen (1024 px leaves it 188 px),
         /// so the rows keep the width they need for one line of help (YC-038). Its hint wraps onto as many lines as it needs.
         /// </summary>
+        public static int TryColumnWidth(int clientWidth, float k)
+        {
+            Func<int, int> px = v => (int)Math.Round(v * k);
+            return Math.Max(px(180), Math.Min(px(300), clientWidth - px(220) - px(600)));
+        }
+
         void FitTryColumn()
         {
             if (tryColumn == null) return;
-            int w = Math.Max(Px(180), Math.Min(Px(300), ClientSize.Width - Px(220) - Px(600)));
+            int w = TryColumnWidth(ClientSize.Width, k);
             if (tryColumn.Width != w) tryColumn.Width = w;
             using (var f = Ui.Caption(k))
             {

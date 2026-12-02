@@ -465,11 +465,12 @@ static class T
                     panel.Location = new Point(300, 200);
                     var set = panelT.GetMethod("SetSymbols", all);
                     set.Invoke(panel, new object[] { true });
-                    Eq(180, panel.ClientSize.Height, "bật: cao 180");
+                    // 180 at the design width; a screen narrower than the panel (CI: 1024) shrinks it, keeping the ratio
+                    Near(panel.ClientSize.Width * 180.0 / 1060, panel.ClientSize.Height, 1, "bật: cao 180 theo tỉ lệ");
                     Check(Settings.TypeSymbols, "nhớ bật");
                     Eq(new Point(300, 200), panel.Location, "giữ góc trên trái");
                     set.Invoke(panel, new object[] { false });
-                    Eq(132, panel.ClientSize.Height, "tắt: cao 132");
+                    Near(panel.ClientSize.Width * 132.0 / 1060, panel.ClientSize.Height, 1, "tắt: cao 132 theo tỉ lệ");
                     Check(!Settings.TypeSymbols, "nhớ tắt");
                 }
             }
@@ -3430,9 +3431,13 @@ static class T
             var hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
             float k = (float)type.GetField("k", hidden).GetValue(win);
             Func<double, int> px = v => (int)Math.Round(v * k);
+            Func<int, int> colW = w => (int)type.GetMethod("TryColumnWidth").Invoke(null, new object[] { w, k });
             var tryColumn = (System.Windows.Forms.Control)type.GetField("tryColumn", hidden).GetValue(win);
             var heading = (System.Windows.Forms.Control)type.GetField("tryHeading", hidden).GetValue(win);
-            Eq(px(300), tryColumn.Width, "màn rộng: «Thử ngay» giữ 300 px như thiết kế");
+            // the design: 300 px when the window has room, 188 px at 1024 (pure rule, any screen — CI's is 1024×768)
+            Eq(px(300), colW(px(1120)), "màn rộng: «Thử ngay» giữ 300 px như thiết kế");
+            Eq(px(188), colW(px(1008)), "cửa sổ 1008 (màn 1024): «Thử ngay» 188 px");
+            Eq(colW(win.ClientSize.Width), tryColumn.Width, "cột theo đúng bề rộng cửa sổ thật");
             type.GetMethod("FitScreen", hidden).Invoke(win, new object[] { new Rectangle(0, 0, px(1024), px(728)) });   // màn 1024×768, trừ thanh tác vụ
             Check(win.Width <= px(1024) && win.Height <= px(728), "cửa sổ " + win.Size + " nằm trong màn 1024×728");
             Check(tryColumn.Width >= px(180) && tryColumn.Width < px(300), "«Thử ngay» hẹp lại: " + tryColumn.Width);
@@ -3445,8 +3450,8 @@ static class T
                 var over = (List<string>)card.GetType().GetMethod("Overflowing").Invoke(card, null);
                 Check(over.Count == 0, page + " ở 1024 px: chữ tràn quá một dòng: " + string.Join(" / ", over));
             }
-            win.Width = px(1180);
-            Eq(px(300), tryColumn.Width, "kéo rộng lại: «Thử ngay» về 300 px");
+            win.Width = px(1180);   // Windows keeps a window inside a small screen (CI), so compare with the width it really got
+            Eq(colW(win.ClientSize.Width), tryColumn.Width, "kéo rộng lại: «Thử ngay» theo bề rộng mới");
         }));
         Run("không kéo lên vô hạn: đổi trang khi đang cuộn vẫn mở ở đầu, vùng cuộn đúng bằng nội dung", () => inSettingsWindow("yc032-cuon", (win, type, body) =>
         {
