@@ -4897,7 +4897,7 @@ static class T
 
     static void PanFast()
     {
-        Console.WriteLine("\nPhóng/kéo mượt (YC-048)");
+        Console.WriteLine("\nPhóng/kéo mượt, viên phấn rẻ (YC-048, YC-047)");
 
         Action<Stage, LiveCanvas, string> alike = (s, live, what) =>
         {
@@ -5068,6 +5068,105 @@ static class T
             }
         });
 
+        Run("YC-047 viên phấn chép nguyên cỡ: đầu phấn đúng điểm chuột (1080 và 2160, nhấn và không nhấn)", () =>
+        {
+            foreach (int h in new[] { 1080, 2160 })
+                foreach (string kind in new[] { "chalk", "pen", "ruler" })
+                    foreach (bool pressed in new[] { false, true })
+                    {
+                        var s = new Stage();
+                        s.RefH = h;
+                        s.Resize(h * 16 / 9 / 4, h / 4);   // a small canvas; the pointer keeps its full size (RefH)
+                        s.Look.Kind = kind; s.Look.Shadow = false;
+                        if (pressed) s.Look.Press();
+                        int x = 37, y = 41;
+                        s.Frame(x, y, 0, Clock.Now);
+                        using (var b = new Bitmap(s.W, s.H, PixelFormat.Format32bppPArgb))
+                        {
+                            using (var g = Graphics.FromImage(b)) s.Paint(g, new Rectangle(0, 0, s.W, s.H));
+                            // the point: the solid pixel furthest along the pointer's axis (it trails down-right at 40°)
+                            double c = Math.Cos(Pointers.Angle * Math.PI / 180), sn = Math.Sin(Pointers.Angle * Math.PI / 180);
+                            double best = double.MaxValue, across = 0;
+                            for (int px = 0; px < s.W; px++)
+                                for (int py = 0; py < s.H; py++)
+                                {
+                                    if (b.GetPixel(px, py).A <= 128) continue;
+                                    double dx = px + 0.5 - x, dy = py + 0.5 - y, along = dx * c + dy * sn;
+                                    if (along < best) { best = along; across = -dx * sn + dy * c; }
+                                }
+                            int len = (int)Math.Round(0.13 * h * 0.85 / 4) * 4;
+                            string what = h + " " + kind + (pressed ? " nhấn" : "") + ": đầu cách chuột " + best.ToString("0.0") + " px dọc, " + across.ToString("0.0") + " px ngang";
+                            // the chalk's worn point is rounded: it reaches ~2 % of its length past the exact point
+                            Check(best >= -(0.02 * len + 1.5) && best <= 1.5, what);
+                            Check(Math.Abs(across) <= 3, what);
+                        }
+                        var sp = Pointers.Get(kind, (int)Math.Round(0.13 * h * 0.85 / 4) * 4);
+                        Check(sp.Tip.X == Math.Floor(sp.Tip.X) && sp.Tip.Y == Math.Floor(sp.Tip.Y), "đầu nằm trọn một điểm ảnh");
+                    }
+        });
+
+        Run("YC-047 viên phấn: từng khung (rê, nhấn, nhả, bóng, tẩy) y hệt vẽ lại cả màn; bộ đệm ảnh có giới hạn", () =>
+        {
+            foreach (var kind in new[] { "chalk", "ruler" })
+            {
+                var s = Canvas(640, 360, "green");
+                s.Look.Hidden = false; s.Look.Kind = kind;
+                Scatter(s, 20, 35);
+                using (var live = new LiveCanvas(s))
+                using (var g = Graphics.FromImage(live.Bmp))
+                {
+                    for (int i = 0; i < 40; i++)
+                    {
+                        if (i == 10) s.Look.Press();
+                        if (i == 20) s.Look.Reset();
+                        if (i == 30) s.Look.EraserRadius = 18;
+                        var r = s.Frame(100 + i * 9, 120 + (i % 5) * 7, 0.012, Clock.Now);
+                        if (!r.IsEmpty) s.Paint(g, r);
+                        using (var full = new Bitmap(640, 360, PixelFormat.Format32bppPArgb))
+                        {
+                            using (var gf = Graphics.FromImage(full)) s.Paint(gf, new Rectangle(0, 0, 640, 360));
+                            var d = Unlike(full, live.Bmp); if (d != null) throw new Exception(kind + " khung " + i + ": " + d);
+                        }
+                    }
+                }
+            }
+            foreach (int len in new[] { 40, 60, 80, 100, 120, 140, 160, 180 })
+                foreach (var kind in new[] { "chalk", "pen" })
+                {
+                    var sp = Pointers.Get(kind, len);
+                    for (int lv = 0; lv <= Pointers.PressLevels + 2; lv++) sp.Pressed(lv);
+                }
+            Check(Pointers.CachedImages <= Pointers.MaxSprites * (2 + Pointers.PressLevels), "ảnh trong bộ đệm: " + Pointers.CachedImages);
+            Check(Pointers.Squash(Pointers.PressLevels) < 0.94f && Pointers.Squash(0) == 1, "nhấn hết: nhỏ đi 7 %");
+        });
+
+        Run("YC-047 đo: rê viên phấn ở 4K không chậm hơn rê đèn laser quá 1 ms; tẩy cũng vậy", () =>
+        {
+            Func<string, float, double> hover = (kind, eraser) =>
+            {
+                var s = Canvas(3840, 2160, null);
+                s.Look.Hidden = false; s.Look.Kind = kind; s.Look.EraserRadius = eraser;
+                using (var live = new LiveCanvas(s))
+                using (var g = Graphics.FromImage(live.Bmp))
+                {
+                    int x = 400;
+                    var sw = new System.Diagnostics.Stopwatch();
+                    for (int i = 0; i < 60; i++)
+                    {
+                        if (i == 10) sw.Start();
+                        x += 3;
+                        var r = s.Frame(x, 600, 0.01, Clock.Now);
+                        if (!r.IsEmpty) s.Paint(g, r);
+                    }
+                    return sw.Elapsed.TotalMilliseconds / 50;
+                }
+            };
+            double laser = hover("laser", 0), chalk = hover("chalk", 0), ruler = hover("ruler", 0), wipe = hover("chalk", 60);
+            Console.WriteLine("         4K rê: laser " + laser.ToString("0.00") + " ms, phấn " + chalk.ToString("0.00") + " ms, thước " + ruler.ToString("0.00") + " ms, tẩy " + wipe.ToString("0.00") + " ms");
+            Check(chalk <= laser + 1, "phấn " + chalk.ToString("0.00") + " ms");
+            Check(wipe <= laser + 1.5, "tẩy " + wipe.ToString("0.00") + " ms");
+            Check(ruler <= laser + 3, "thước " + ruler.ToString("0.00") + " ms");
+        });
     }
 }
 

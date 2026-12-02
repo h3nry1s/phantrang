@@ -7,11 +7,37 @@ using System.Runtime.InteropServices;
 
 namespace PhanTrang
 {
-    /// <summary>A pre-rendered pointer (chalk, ruler or pen) and its soft shadow. Tip = pixel position of the point.</summary>
-    public class Sprite
+    /// <summary>
+    /// A pre-rendered pointer (chalk, ruler or pen) and its soft shadow, drawn at the exact size it is shown, so a frame
+    /// only copies it (no scaling). Tip = pixel position of the point, always a whole pixel.
+    /// </summary>
+    public class Sprite : IDisposable
     {
         public Bitmap Img, Shadow;
         public PointF Tip;
+        internal string Kind;
+        internal float L, T;
+        readonly Bitmap[] pressed = new Bitmap[Pointers.PressLevels + 1];
+
+        /// <summary>
+        /// The pointer pushed against the board: level 1..<see cref="Pointers.PressLevels"/> shrinks it towards its tip
+        /// by <see cref="Pointers.Squash"/>; drawn once, the first time it is needed. Level 0 is <see cref="Img"/>.
+        /// </summary>
+        public Bitmap Pressed(int level)
+        {
+            if (level <= 0) return Img;
+            level = Math.Min(level, Pointers.PressLevels);
+            return pressed[level] ?? (pressed[level] = Pointers.Render(Kind, L, T, Img.Width, Img.Height, Tip, Pointers.Squash(level)));
+        }
+
+        /// <summary>How many pictures this sprite holds now.</summary>
+        public int Images { get { int n = 2; foreach (var b in pressed) if (b != null) n++; return n; } }
+
+        public void Dispose()
+        {
+            Img.Dispose(); Shadow.Dispose();
+            for (int i = 0; i < pressed.Length; i++) { if (pressed[i] != null) pressed[i].Dispose(); pressed[i] = null; }
+        }
     }
 
     /// <summary>Draws the pointers. Each is drawn along +x with its point at the origin, then tilted 40° so the
@@ -32,14 +58,28 @@ namespace PhanTrang
             s = Build(kind, len);
             cache[key] = s;
             order.Add(key);
-            while (order.Count > 6)
+            while (order.Count > MaxSprites)
             {
                 Sprite old;
-                if (cache.TryGetValue(order[0], out old)) { old.Img.Dispose(); old.Shadow.Dispose(); cache.Remove(order[0]); }
+                if (cache.TryGetValue(order[0], out old)) { old.Dispose(); cache.Remove(order[0]); }
                 order.RemoveAt(0);
             }
             return s;
         }
+
+        /// <summary>At most this many sprites (kind and size) are kept; each holds at most 2 + <see cref="PressLevels"/> pictures.</summary>
+        public const int MaxSprites = 6;
+        /// <summary>How many steps a press shrinks the pointer in (instead of scaling it smoothly every frame).</summary>
+        public const int PressLevels = 4;
+
+        /// <summary>The size of the pointer at press level 0..PressLevels: fully pressed it is 7 % smaller.</summary>
+        public static float Squash(int level) { return 1 - 0.07f * Math.Max(0, Math.Min(PressLevels, level)) / PressLevels; }
+
+        /// <summary>The press level (0..PressLevels) nearest to a press of 0..1.</summary>
+        public static int PressLevel(double press) { return Math.Max(0, Math.Min(PressLevels, (int)Math.Round(press * PressLevels))); }
+
+        /// <summary>How many pictures the sprite cache holds now (for the self-tests: it is bounded).</summary>
+        public static int CachedImages { get { int n = 0; foreach (var s in cache.Values) n += s.Images; return n; } }
 
         static void Dims(string kind, float len, out float L, out float T)
         {
@@ -70,18 +110,27 @@ namespace PhanTrang
             float soft = Math.Max(3f, len * 0.07f);
             float pad = soft * 2.5f + 4;
             var box = TiltedBox(L, T);
-            int w = (int)Math.Ceiling(box.Width + 2 * pad), h = (int)Math.Ceiling(box.Height + 2 * pad);
-            var tip = new PointF(pad - box.Left, pad - box.Top);
+            // the point on a whole pixel, so the sprite is copied 1:1 with its point exactly under the mouse
+            var tip = new PointF((float)Math.Ceiling(pad - box.Left), (float)Math.Ceiling(pad - box.Top));
+            int w = (int)Math.Ceiling(tip.X + box.Right + pad), h = (int)Math.Ceiling(tip.Y + box.Bottom + pad);
+            var img = Render(kind, L, T, w, h, tip, 1);
+            return new Sprite { Img = img, Shadow = SoftShadow(kind, L, T, w, h, tip, soft), Tip = tip, Kind = kind, L = L, T = T };
+        }
+
+        /// <summary>The pointer drawn into a w x h picture with its point at 'tip', shrunk towards the point by k.</summary>
+        internal static Bitmap Render(string kind, float L, float T, int w, int h, PointF tip, float k)
+        {
             var img = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(img))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.TranslateTransform(tip.X, tip.Y);
+                if (k != 1) g.ScaleTransform(k, k);
                 g.RotateTransform(Angle);
                 Draw(g, kind, L, T);
             }
-            return new Sprite { Img = img, Shadow = SoftShadow(kind, L, T, w, h, tip, soft), Tip = tip };
+            return img;
         }
 
         /// <summary>

@@ -61,7 +61,10 @@ namespace PhanTrang
 
         int SpriteLength { get { return (int)Math.Round(Size * RefH * 0.85 / 4) * 4; } }
         float Lift { get { return Shadow ? (float)(0.03 * RefH * (1 - 0.8 * press)) : 0; } }
-        float Squash { get { return (float)(1 - 0.07 * press); } }
+        /// <summary>How far the shadow lies from the pointer, in whole pixels (the sprites are copied 1:1, never scaled).</summary>
+        Point ShadowShift { get { float lift = Lift; return new Point((int)Math.Round(lift * 0.5f), (int)Math.Round(lift)); } }
+        /// <summary>Pressing shrinks the pointer in a few steps (pictures drawn once at each size, see <see cref="Sprite.Pressed"/>).</summary>
+        int PressLevel { get { return Pointers.PressLevel(press); } }
         float LaserRadius { get { return (float)(Math.Max(7, RefH * 0.0075 * Size / 0.13) * (1 + 0.2 * press)); } }
         double TapAge(double now) { return now - tapStart; }
 
@@ -70,11 +73,16 @@ namespace PhanTrang
         {
             if (Hidden && TapAge(now) >= TapSeconds) return "-";
             var age = TapAge(now);
-            return string.Concat(Kind, ":", (int)Math.Round(x), ",", (int)Math.Round(y), ":", (int)Math.Round(press * 50), ":",
+            // the sprites change in whole steps (press level, shadow pixels); only the laser grows smoothly
+            string pressed = Kind == "laser" ? ((int)Math.Round(press * 50)).ToString() : PressLevel + "," + ShadowShift.X + "," + ShadowShift.Y;
+            return string.Concat(Kind, ":", (int)Math.Round(x), ",", (int)Math.Round(y), ":", pressed, ":",
                 EraserRadius, ":", Size, Shadow ? "s" : "", Hidden ? "h" : "", age < TapSeconds ? ":" + (int)(age * 60) : "");
         }
 
         static Rectangle Around(float x, float y, int r) { return new Rectangle((int)x - r, (int)y - r, 2 * r, 2 * r); }
+
+        /// <summary>Where the sprite's corner goes for the pointer at (x, y): its point on the pixel nearest (x, y).</summary>
+        static Point Corner(Sprite sp, float x, float y) { return new Point((int)Math.Round(x) - (int)sp.Tip.X, (int)Math.Round(y) - (int)sp.Tip.Y); }
 
         /// <summary>The pixels the pointer (and a fresh tap ring) can touch when drawn at (x, y).</summary>
         public Rectangle Area(float x, float y, double now)
@@ -86,9 +94,9 @@ namespace PhanTrang
                 else
                 {
                     var sp = Pointers.Get(Kind, SpriteLength);
-                    float k = Squash, lift = Lift;
-                    dirty.Add(RectangleF.FromLTRB(x - sp.Tip.X * k, y - sp.Tip.Y * k, x + (sp.Img.Width - sp.Tip.X) * k, y + (sp.Img.Height - sp.Tip.Y) * k));
-                    dirty.Add(new RectangleF(x - sp.Tip.X + lift * 0.5f, y - sp.Tip.Y + lift, sp.Img.Width, sp.Img.Height));
+                    var at = Corner(sp, x, y);
+                    dirty.Add(new Rectangle(at.X, at.Y, sp.Img.Width, sp.Img.Height));
+                    if (Shadow) { var d = ShadowShift; dirty.Add(new Rectangle(at.X + d.X, at.Y + d.Y, sp.Img.Width, sp.Img.Height)); }
                 }
                 if (EraserRadius > 0) dirty.Add(Around(x, y, (int)Math.Ceiling(EraserRadius) + 4));
             }
@@ -118,9 +126,21 @@ namespace PhanTrang
             }
             if (Kind == "laser") { Pointers.DrawLaser(g, x, y, LaserRadius, press); return; }
             var sp = Pointers.Get(Kind, SpriteLength);
-            float k = Squash, lift = Lift;
-            if (Shadow) g.DrawImage(sp.Shadow, x - sp.Tip.X + lift * 0.5f, y - sp.Tip.Y + lift, sp.Shadow.Width, sp.Shadow.Height);
-            g.DrawImage(sp.Img, new RectangleF(x - sp.Tip.X * k, y - sp.Tip.Y * k, sp.Img.Width * k, sp.Img.Height * k));
+            var at = Corner(sp, x, y);
+            // copied pixel for pixel: drawn at a whole pixel and at its own size, GDI+ does no filtering at all
+            var mode = g.InterpolationMode;
+            var offset = g.PixelOffsetMode;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.None;
+            if (Shadow) { var d = ShadowShift; Copy(g, sp.Shadow, at.X + d.X, at.Y + d.Y); }
+            Copy(g, sp.Pressed(PressLevel), at.X, at.Y);
+            g.InterpolationMode = mode;
+            g.PixelOffsetMode = offset;
+        }
+
+        static void Copy(Graphics g, Bitmap b, int x, int y)
+        {
+            g.DrawImage(b, new Rectangle(x, y, b.Width, b.Height), 0, 0, b.Width, b.Height, GraphicsUnit.Pixel);
         }
     }
 
