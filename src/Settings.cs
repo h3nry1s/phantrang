@@ -399,6 +399,8 @@ namespace PhanTrang
 
         /// <summary>Faint ruled lines across the screen while typing, and the next line snaps to them.</summary>
         public static bool TypeLines { get { return Flag("typeLines", true); } set { SetFlag("typeLines", value); } }
+        /// <summary>The «Ký hiệu toán» row under the typing panel is shown (YC-053: hidden at first, remembered).</summary>
+        public static bool TypeSymbols { get { return Flag("typeSymbols", false); } set { SetFlag("typeSymbols", value); } }
 
         public static void ResetPlaces()
         {

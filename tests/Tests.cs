@@ -394,25 +394,113 @@ static class T
             Near(2.5, cap / xh, 0.1, "H");
             Near(1.5, down / xh, 0.1, "g");
         });
-        Run("YC-051 hàng phông/cỡ/màu vừa khung gõ, tên phông không bị cắt", () =>
+        Run("YC-053 khung gõ kiểu Word: cao 132 khi ẩn ký hiệu, 180 khi hiện; không phần nào tràn (tỉ lệ 0,6 · 1024 px · 1 · 1,5)", () =>
         {
             var asm = typeof(ClassBook).Assembly;
-            var chip = asm.GetType("PhanTrang.ChipRow", true);
-            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-            int contentW = (int)chip.GetProperty("ContentWidth", all).GetValue(null), tileW = (int)chip.GetField("FontTileW", all).GetValue(null);
-            float labelPx = (float)chip.GetField("LabelPx", all).GetValue(null);
-            var fit = chip.GetMethod("FitLabelPx", all);
-            int panelW = (int)asm.GetType("PhanTrang.TypePanel", true).GetField("PanelW", all).GetValue(null);
-            Check(contentW <= panelW - 28, "cả hàng " + contentW + " ≤ " + (panelW - 28));
-            float at1 = (float)fit.Invoke(null, new object[] { 1f });
-            Check(at1 >= 7.5f && at1 <= labelPx, "ở 100 % chữ nhãn đọc được: " + at1);
-            foreach (var k in new[] { 0.6f, 0.8f, 1f, 1.25f, 1.5f })
-                using (var label = Fonts.Get("uiSemi", (float)fit.Invoke(null, new object[] { k })))
-                    foreach (var f in Catalog.TextFonts)
+            var panelT = asm.GetType("PhanTrang.TypePanel", true);
+            var barT = asm.GetType("PhanTrang.TypeBar", true);
+            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+            var dir = Path.Combine(Tmp, "yc053");
+            Directory.CreateDirectory(dir);
+            Settings.Dir = dir; Settings.Load();
+            try
+            {
+                Check(!Settings.TypeSymbols, "mặc định ẩn hàng ký hiệu");
+                float k1024 = (1024 - 16) / 1060f;
+                foreach (var k in new[] { 0.6f, k1024, 1f, 1.5f })
+                    foreach (var on in new[] { false, true })
                     {
-                        int need = Ui.Measure(f[1], label).Width, room = (int)Math.Round(tileW * k) - 4;
-                        Check(need <= room, f[1] + " ở " + k + ": cần " + need + ", có " + room);
+                        Settings.TypeSymbols = on;
+                        string at = "tỉ lệ " + k + (on ? " (hiện ký hiệu)" : " (ẩn)") + ": ";
+                        using (var panel = (System.Windows.Forms.Form)Activator.CreateInstance(panelT, new object[] { (double)k, 1.0 }))
+                        {
+                            Eq((int)Math.Round((on ? 180 : 132) * k), panel.ClientSize.Height, at + "chiều cao");
+                            var inside = panel.ClientRectangle;
+                            foreach (System.Windows.Forms.Control c in panel.Controls)
+                                if (c.Visible || c.GetType().Name != "SymbolRow")
+                                {
+                                    if (c.GetType().Name == "SymbolRow" && !on) continue;
+                                    Check(inside.Contains(c.Bounds), at + c.GetType().Name + " " + c.Bounds + " nằm trong " + inside);
+                                }
+                            var tbar = panel.Controls.Cast<System.Windows.Forms.Control>().Single(c => c.GetType() == barT);
+                            var parts = (List<KeyValuePair<string, Rectangle>>)barT.GetMethod("Parts", all).Invoke(null, new object[] { k, tbar.Width });
+                            Eq(11, parts.Count, at + "11 phần: phông, cỡ, A▲, A▼, 6 màu, ký hiệu");
+                            for (int i = 0; i < parts.Count; i++)
+                            {
+                                Check(tbar.ClientRectangle.Contains(parts[i].Value), at + parts[i].Key + " trong hàng");
+                                for (int j = i + 1; j < parts.Count; j++) Check(!parts[i].Value.IntersectsWith(parts[j].Value), at + parts[i].Key + " chồng " + parts[j].Key);
+                            }
+                            Near(260 * k, parts[0].Value.Width, 1, at + "ô phông 260");
+                            Near(130 * k, parts[1].Value.Width, 1, at + "ô cỡ 130");
+                            using (var f = Fonts.Get("uiSemi", 14 * k))
+                                Check(Ui.Measure("Ký hiệu toán", f).Width + 16 * k + 8 * k * 2 + 14 * k <= parts[10].Value.Width, at + "nút Ký hiệu toán đủ chữ");
+                        }
                     }
+                Settings.TypeSymbols = false;
+                using (var panel = (System.Windows.Forms.Form)Activator.CreateInstance(panelT, new object[] { 1.0, 1.0 }))
+                {
+                    panel.Location = new Point(300, 200);
+                    var set = panelT.GetMethod("SetSymbols", all);
+                    set.Invoke(panel, new object[] { true });
+                    Eq(180, panel.ClientSize.Height, "bật: cao 180");
+                    Check(Settings.TypeSymbols, "nhớ bật");
+                    Eq(new Point(300, 200), panel.Location, "giữ góc trên trái");
+                    set.Invoke(panel, new object[] { false });
+                    Eq(132, panel.ClientSize.Height, "tắt: cao 132");
+                    Check(!Settings.TypeSymbols, "nhớ tắt");
+                }
+            }
+            finally { Settings.Dir = null; Settings.Load(); }
+        });
+        Run("YC-053 A▲ A▼ qua 4 nấc, đứng yên ở hai đầu; tên cỡ trên Vở ô li", () =>
+        {
+            var barT = typeof(ClassBook).Assembly.GetType("PhanTrang.TypeBar", true);
+            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            Func<string, int, string> step = (s, d) => (string)barT.GetMethod("StepSize", all).Invoke(null, new object[] { s, d });
+            Eq("xl", step("xl", 1), "A▲ ở Rất to"); Eq("s", step("s", -1), "A▼ ở Nhỏ");
+            Eq("l", step("m", 1), "Vừa → To"); Eq("s", step("m", -1), "Vừa → Nhỏ");
+            Func<string, bool, string> name = (s, o) => (string)barT.GetMethod("SizeName", all).Invoke(null, new object[] { s, o });
+            Eq("Vừa", name("m", false), "bảng xanh"); Eq("2 ô li", name("m", true), "ô li");
+            Eq("1 ô li · cỡ nhỏ,2 ô li · cỡ vừa,3 ô li,4 ô li", string.Join(",", Catalog.TextSizes.Select(s => Catalog.OliSizeLabel(s[0], true))), "danh sách cỡ ô li");
+        });
+        Run("YC-053/054 danh sách phông: nhóm CHỮ TIỂU HỌC, CHỮ KHÁC, PHÔNG TRÊN MÁY; đầu nhóm không chọn được; phím ↑ ↓ Enter", () =>
+        {
+            var asm = typeof(ClassBook).Assembly;
+            var barT = asm.GetType("PhanTrang.TypeBar", true);
+            var listT = asm.GetType("PhanTrang.ChoiceList", true);
+            var itemT = asm.GetType("PhanTrang.ChoiceList+Item", true);
+            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+            var items = (System.Collections.IList)barT.GetMethod("FontItems", all).Invoke(null, new object[] { new List<string> { "Arial", "Times New Roman" } });
+            Func<object, string> text = it => (string)itemT.GetField("Text").GetValue(it);
+            Func<object, string> id = it => (string)itemT.GetField("Id").GetValue(it);
+            Func<object, int> kind = it => (int)itemT.GetField("Kind").GetValue(it);
+            var heads = items.Cast<object>().Where(it => kind(it) == 1).Select(text).ToArray();
+            Eq("CHỮ TIỂU HỌC|CHỮ KHÁC|PHÔNG TRÊN MÁY", string.Join("|", heads), "nhóm");
+            var ids = items.Cast<object>().Where(it => kind(it) == 0).Select(id).ToArray();
+            Eq("tieuhoc,andika,mali,chalk,slant,brush,print,sys:Arial,sys:Times New Roman", string.Join(",", ids), "thứ tự");
+            Eq("Phông thầy cô đã cài trên máy này", text(items[items.Count - 1]), "gợi ý cuối nhóm");
+            var noInstalled = (System.Collections.IList)barT.GetMethod("FontItems", all).Invoke(null, new object[] { new List<string>() });
+            Check(!noInstalled.Cast<object>().Any(it => text(it) == "PHÔNG TRÊN MÁY"), "không có phông trên máy: không có nhóm");
+
+            using (var list = (System.Windows.Forms.Control)Activator.CreateInstance(listT, new object[] { 1f, items, "andika", true }))
+            {
+                list.Size = new Size(300, 300);
+                string chosen = null;
+                var ev = listT.GetEvent("Chosen");
+                ev.AddEventHandler(list, new Action<string>(s => chosen = s));
+                var key = listT.GetMethod("Key", all);
+                Func<System.Windows.Forms.Keys, bool> press = kk => (bool)key.Invoke(list, new object[] { kk });
+                Eq(2, (int)listT.GetField("Focus").GetValue(list), "bắt đầu ở phông đang dùng");
+                Check(press(System.Windows.Forms.Keys.Down), "↓"); Check(press(System.Windows.Forms.Keys.Down), "↓");   // mali → chalk: the heading is skipped
+                Check(press(System.Windows.Forms.Keys.Enter), "Enter");
+                Eq("chalk", chosen, "↓↓ Enter: Chữ phấn (bỏ qua đầu nhóm CHỮ KHÁC)");
+                for (int i = 0; i < 20; i++) press(System.Windows.Forms.Keys.Up);
+                press(System.Windows.Forms.Keys.Enter);
+                Eq("tieuhoc", chosen, "↑ mãi: dừng ở mục đầu, không vào đầu nhóm");
+                Check(!press(System.Windows.Forms.Keys.A), "phím khác không dùng");
+                int content = (int)listT.GetProperty("ContentHeight").GetValue(list);
+                Check(content > 300, "danh sách dài hơn khung: cuộn được (" + content + ")");
+            }
         });
         Run("chữ có ký hiệu toán được vẽ (phông dự phòng), không bỏ trống", () =>
         {

@@ -178,13 +178,14 @@ namespace PhanTrang
                     steps(new[] { "Chọn Viết, rồi Gõ chữ.", "Bấm vào dòng kẻ mờ muốn viết, khung vàng cho biết chữ sẽ nằm ở đâu.", "Gõ trong khung “Gõ lên bảng”. Nhấn Enter để xuống dòng." });
                     tip("Trên nền Vở ô li, chữ tự nằm trên dòng kẻ đậm, cao đúng số ô li đã chọn. Phóng to bảng thì chữ vẫn đúng ô li.");
                     row("open", "Khung gõ che chỗ viết?", "Kéo khung ở chỗ trống (chữ “Gõ lên bảng”) sang chỗ khác; kéo góc dưới bên phải để to hoặc nhỏ lại.");
-                    row("type", "7 kiểu chữ", "Chữ tiểu học, Chữ in cho bé, Tròn tiểu học, Chữ phấn, Nét nghiêng, Bút lông, Chữ in rõ. Chọn cỡ chữ và màu phấn ngay trong khung gõ.");
+                    row("type", "Kiểu chữ, cỡ chữ, màu phấn", "Bấm ô phông để chọn: Chữ tiểu học, Chữ in cho bé, Tròn tiểu học, Chữ phấn, Nét nghiêng, Bút lông, Chữ in rõ, và phông thầy cô đã cài trên máy. Đổi cỡ ở ô cỡ hoặc A▲ A▼; bấm chấm màu để đổi màu phấn.");
+                    tip("Phông có sẵn dòng kẻ (như phông tập viết 4 hàng, 5 hàng) nên dùng trên nền Bảng trắng.");
                     keys("Gõ tắt ký hiệu toán", new[]
                     {
                         new[] { "^2", "²   bình phương" }, new[] { "sqrt", "√   căn bậc hai" }, new[] { ">=  <=", "≥  ≤" },
                         new[] { "!=", "≠   khác" }, new[] { "+-", "±   cộng trừ" }, new[] { "->  =>", "→  ⇒" }, new[] { "*", "×   nhân" }, new[] { "_1", "₁   chỉ số dưới" },
                     });
-                    tip("Hàng “Ký hiệu toán” dưới khung gõ có thêm π ∞ ° ∠ △ ⊥ ∥ ∈ ⊂ ∪ ∩ α Δ ½. Bấm một lần là chèn vào.");
+                    tip("Bấm Ký hiệu toán để hiện hoặc ẩn hàng ký hiệu. Hàng này có thêm π ∞ ° ∠ △ ⊥ ∥ ∈ ⊂ ∪ ∩ α Δ ½, bấm một lần là chèn vào. Gõ tắt vẫn dùng được khi hàng ẩn.");
                     break;
                 case "board":
                     h("Bảng & trang");
