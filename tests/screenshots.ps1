@@ -31,6 +31,7 @@ $shots = @(
     @{ Name = 'nut-day-du-150';          Args = @('--bar-shot={png}', '--scale=1.5');    Wait = 3; Ini = @{ toolbarLayout = 'full' } },
     @{ Name = 'nut-them-100';            Args = @('--bar-shot={png}', '--popup=extra');  Wait = 3 },
     @{ Name = 'nut-them-150';            Args = @('--bar-shot={png}', '--popup=extra', '--scale=1.5'); Wait = 3 },
+    @{ Name = 'hai-thanh-hai-man';       Args = @('--bars-shot={png}');                  Wait = 3 },   # YC-040: thanh của hai màn giả, mỗi thanh theo bảng của nó
     @{ Name = 'khung-lop-hoc-100';       Args = @('--panel-shot={png}');                 Wait = 3 },
     @{ Name = 'khung-lop-hoc-125';       Args = @('--panel-shot={png}', '--scale=1.25'); Wait = 3 },
     @{ Name = 'khung-lop-hoc-thu';       Args = @('--panel-shot={png}', '--folded');     Wait = 3 },

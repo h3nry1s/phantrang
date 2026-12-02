@@ -3769,10 +3769,10 @@ static class T
             try
             {
                 Settings.Load();
-                Eq("one", Settings.ToolbarScreens, "mặc định nội bộ vẫn «one» (YC-040 mới đổi)");
-                Check(!Settings.EachScreen, "không phải each");
+                Eq("each", Settings.ToolbarScreens, "mặc định «each» từ YC-040");
+                Check(Settings.EachScreen, "each"); Settings.ToolbarScreens = "one"; Check(!Settings.EachScreen, "one");
                 Settings.ToolbarScreens = "each"; Check(Settings.EachScreen, "each");
-                Settings.ToolbarScreens = "lung tung"; Eq("one", Settings.ToolbarScreens, "giá trị lạ: one");
+                Settings.ToolbarScreens = "lung tung"; Eq("each", Settings.ToolbarScreens, "giá trị lạ: mặc định each");
                 Settings.InkChoice = "white"; Settings.Tool = "hl";
                 var a = ToolState.FromSettings();
                 Eq("white", a.Ink, "bảng mới: màu đã lưu"); Eq("hl", a.Tool, "bảng mới: công cụ đã lưu");
@@ -3812,6 +3812,280 @@ static class T
             b.Stage.AddStamp("diem10", new PointF(100, 100));
             b.Cover(scrMain);
             Eq(1, b.Stage.Current.Marks.Count, "đổi màn: trang bảng còn");
+        });
+
+        Console.WriteLine("\nMỗi màn hình một thanh công cụ (YC-040)");
+        // two made-up monitors, each with its own board («each», the main one first)
+        Func<BoardSet> twoBoards = () =>
+        {
+            var set = new BoardSet(() => MonitorBoard.Bare(new ToolState { Tool = "pointer", WriteTool = "draw" }));
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            return set;
+        };
+        // what the app does with a press on the bar of board b (TeacherApp.Do), as far as the board itself goes
+        Action<MonitorBoard, string> pressOn = (b, id) =>
+        {
+            int colon = id.IndexOf(':');
+            string kind = colon < 0 ? id : id.Substring(0, colon), arg = colon < 0 ? "" : id.Substring(colon + 1);
+            string tool = BarPress.ToolFor(kind, arg, b.Tools, b.Stage.Book.OnBoard);
+            BarPress.Choose(kind, arg, b.Tools);
+            if (tool != null) { if (BarPress.WritingTools.Contains(tool)) b.Tools.WriteTool = tool; b.Tools.Tool = tool; }
+            if (kind == "board") b.Stage.SetBoard(BarPress.BoardAfter(b, arg, "green"));
+            BarPress.OnPages(b, id);
+        };
+        // each board gets its own toolbar, wired as TeacherApp.GiveBar does
+        Func<MonitorBoard, Toolbar> barOf = b =>
+        {
+            var shared = new BarState { Stamps = Settings.Stamps };
+            b.Bar = new Toolbar { MainButtons = () => BarLayout.Bar(BarLayout.Of(b, shared)), Pressed = id => pressOn(b, id) };
+            return b.Bar;
+        };
+        Run("Bấm trên thanh 1 chỉ đổi bảng 1: «Viết», «Xoá hết», «Hoàn tác»; «Bảng» trên thanh 2 chỉ mở bảng 2", () =>
+        {
+            var set = twoBoards();
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            Check(b1 != b2, "hai bảng");
+            Toolbar bar1 = barOf(b1), bar2 = barOf(b2);
+            bar1.Pressed("mode:write");
+            Eq("draw", b1.Tools.Tool, "màn 1: Viết lấy lại Vẽ tay");
+            Eq("pointer", b2.Tools.Tool, "màn 2 không đổi");
+            bar2.Pressed("board");
+            Check(b2.Stage.Book.OnBoard && !b1.Stage.Book.OnBoard, "Bảng chỉ mở ở màn 2");
+            b1.Stage.AddStamp("diem10", new PointF(100, 100));
+            b2.Stage.AddStamp("diem10", new PointF(100, 100));
+            bar1.Pressed("clear");
+            Check(!b1.Stage.HasInk && b2.Stage.HasInk, "Xoá hết chỉ màn 1");
+            bar1.Pressed("undo");
+            Check(b1.Stage.HasInk, "Hoàn tác màn 1 lấy lại");
+            Eq(1, b2.Stage.Current.Marks.Count, "màn 2 giữ nguyên");
+            bar2.Pressed("color:yellow");
+            Eq("yellow", b2.Tools.Ink, "màu màn 2"); Eq("red", b1.Tools.Ink, "màu màn 1 giữ");
+            Eq("draw", b2.Tools.Tool, "chọn màu ở Chỉ: cầm bút viết");
+        });
+        Run("BarPress.ToolFor: Viết lấy công cụ viết của bảng đó (không Ảnh ngoài bảng); bút đang cầm → Chuột; tay lần nữa; màu ở Chuột", () =>
+        {
+            var t = new ToolState { Tool = "pointer", WriteTool = "image" };
+            Eq("type", BarPress.ToolFor("mode", "write", t, false), "Ảnh ngoài bảng → Gõ chữ");
+            Eq("image", BarPress.ToolFor("mode", "write", t, true), "trên bảng: Ảnh");
+            Eq("mouse", BarPress.ToolFor("mode", "mouse", t, true), "Chuột");
+            Eq("stamp", BarPress.ToolFor("mode", "grade", t, true), "Chấm bài");
+            t.Tool = "hl";
+            Eq("mouse", BarPress.ToolFor("tool", "hl", t, true), "bút đang cầm: đặt xuống");
+            Eq("draw", BarPress.ToolFor("tool", "draw", t, true), "bút khác");
+            Eq("hl", BarPress.ToolFor("pen", "hl", t, true), "⌄ Vẽ tay: luôn cầm bút đó");
+            t.Tool = "pan"; t.ToolBeforePan = "eraser";
+            Eq("eraser", BarPress.ToolFor("tool", "pan", t, true), "tay lần nữa: trả công cụ cũ");
+            t.Tool = "mouse"; t.WriteTool = "vanish";
+            Eq("vanish", BarPress.ToolFor("color", "blue", t, true), "màu ở Chuột: cầm bút viết");
+            t.Tool = "draw";
+            Check(BarPress.ToolFor("color", "blue", t, true) == null && BarPress.ToolFor("width", "thin", t, true) == null, "màu, độ dày khi đang viết: giữ công cụ");
+            Check(BarPress.Choose("width", "thin", t) && t.PenWidth == "thin" && !BarPress.Choose("undo", "", t), "Choose");
+        });
+        Run("Thanh của màn 2 hiện trạng thái màn 2: số trang, %, Hoàn tác, màu, thu gọn", () =>
+        {
+            var set = twoBoards();
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            b1.Tools.Tool = "draw"; b2.Tools.Tool = "draw";   // «Viết»: the colour button shows
+            b2.Tools.Ink = "yellow";
+            b2.Stage.SetBoard("green");
+            b2.Stage.AddStamp("diem10", new PointF(50, 50));
+            b2.Stage.NextPage();
+            b2.Stage.AddStamp("diem10", new PointF(50, 50));
+            b2.Zoom.In(new PointF(100, 100));
+            Func<MonitorBoard, List<ToolButton>> buttons = b => barOf(b).MainButtons();
+            var row2 = buttons(b2);
+            var row1 = buttons(b1);
+            Eq("2 / 2", row2.First(x => x.Id == "page").Label, "trang màn 2");
+            Check(!row1.Any(x => x.Id == "page"), "màn 1 không mở bảng: không có số trang");
+            Eq("125%", row2.First(x => x.Id == "zoom:reset").Label, "% màn 2");
+            Eq("100%", row1.First(x => x.Id == "zoom:reset").Label, "% màn 1");
+            Check(!row2.First(x => x.Id == "undo").Off && row1.First(x => x.Id == "undo").Off, "Hoàn tác sáng ở màn 2, tắt ở màn 1");
+            string yellow = Catalog.Inks.First(c => c[0] == "yellow")[2], red = Catalog.Inks.First(c => c[0] == "red")[2];
+            Eq("color:" + yellow, row2.First(x => x.Id == "color").Icon, "màu màn 2");
+            Eq("color:" + red, row1.First(x => x.Id == "color").Icon, "màu màn 1");
+            b2.Collapsed = true;
+            Check(buttons(b2).Any(x => x.Id == "expand") && !buttons(b1).Any(x => x.Id == "expand"), "thu gọn chỉ thanh màn 2");
+        });
+        Action<string, Action> withSettings = (name, body) =>
+        {
+            string folder = Path.Combine(Tmp, name);
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            Directory.CreateDirectory(folder);
+            Settings.Dir = folder;
+            try { Settings.Load(); body(); }
+            finally { Settings.Dir = null; Settings.Load(); }
+        };
+        string key1 = BarPlace.Key(scrMain.Bounds), key2 = BarPlace.Key(scrRight.Bounds);
+        Run("Vị trí thanh theo từng màn: lưu thanh màn 2, tải lại đúng chỗ; màn 1 không bị kéo theo; Đặt lại vị trí xoá hết", () =>
+        {
+            withSettings("yc040-place", () =>
+            {
+                double x, y;
+                Check(!Settings.BarShiftOn(key2, out x, out y) && x == 0 && y == 0, "chưa lưu");
+                Settings.SetBarShiftOn(key2, 0.1, -0.2);
+                Settings.Load();
+                Check(Settings.BarShiftOn(key2, out x, out y), "đọc lại sau khi tải");
+                Near(0.1, x, 1e-9, "x"); Near(-0.2, y, 1e-9, "y");
+                Check(!Settings.BarShiftOn(key1, out x, out y), "màn 1 không có");
+                // a real bar pinned to a wide monitor 2: bottom centre, then moved by the saved shift
+                var wide = new ScreenInfo { Bounds = new RECT(1920, 0, 4480, 1440), Work = new RECT(1920, 0, 4480, 1400), Scale = 1 };
+                string keyW = BarPlace.Key(wide.Bounds);
+                var tb = new Toolbar { MainButtons = () => BarLayout.Bar(new BarState { InkHex = Catalog.Inks[0][2] }) };
+                tb.Pin(wide);
+                Check(tb.Pinned && tb.Monitor.Bounds.SameAs(wide.Bounds), "ghim vào màn 2");
+                var home = tb.ScreenTray;
+                Near(wide.Work.Left + wide.Work.Width / 2.0, home.Left + home.Width / 2.0, 2, "giữa màn 2");
+                Settings.SetBarShiftOn(keyW, 0.1, 0);
+                tb.ReloadPlace();
+                Near(home.Left + 256, tb.ScreenTray.Left, 1, "dời 10 % bề rộng màn 2");
+                var again = new Toolbar { MainButtons = () => BarLayout.Bar(new BarState { InkHex = Catalog.Inks[0][2] }) };
+                again.Pin(wide);
+                Eq(tb.ScreenTray.Left, again.ScreenTray.Left, "thanh mới của màn 2 (lần bật sau) đúng chỗ đã lưu");
+                Settings.SetBarShiftOn(keyW, 1, -1);
+                tb.ReloadPlace();
+                var far = tb.ScreenTray;
+                Check(far.Right <= wide.Work.Right && far.Top >= wide.Work.Top && far.Left >= wide.Work.Left, "kẹp trong màn 2: " + far);
+                Settings.ResetPlaces();
+                Check(!Settings.BarShiftOn(key2, out x, out y) && !Settings.BarShiftOn(keyW, out x, out y), "Đặt lại vị trí: thanh mọi màn về chỗ thường");
+            });
+        });
+        Run("Khoá cũ toolbarScreen/X/Y chuyển vào khoá của màn đó, chỉ một lần; cài đặt cũ không có màn → màn chính", () =>
+        {
+            withSettings("yc040-move", () =>
+            {
+                Settings.ToolbarScreen = key2; Settings.ToolbarShiftX = 0.25; Settings.ToolbarShiftY = -0.1;
+                Settings.MoveOldBarPlace(key1);
+                double x, y;
+                Check(Settings.BarShiftOn(key2, out x, out y), "màn 2 nhận chỗ cũ");
+                Near(0.25, x, 1e-9, "x"); Near(-0.1, y, 1e-9, "y");
+                Check(!Settings.BarShiftOn(key1, out x, out y), "màn chính không");
+                Settings.ToolbarShiftX = 0.5;   // the single bar moved again later («one» mode)
+                Settings.Load();
+                Settings.MoveOldBarPlace(key1);
+                Settings.BarShiftOn(key2, out x, out y);
+                Near(0.25, x, 1e-9, "chỉ một lần, cả sau khi tải lại");
+                Eq("0.5", Settings.ToolbarShiftX.ToString(System.Globalization.CultureInfo.InvariantCulture), "khoá cũ giữ cho chế độ «one»");
+            });
+            withSettings("yc040-move-old", () =>
+            {
+                Settings.ToolbarShiftX = -0.3;   // from before monitors were remembered: no toolbarScreen
+                Settings.SetBarShiftOn(key2, 0.4, 0);
+                Settings.MoveOldBarPlace(key1);
+                double x, y;
+                Check(Settings.BarShiftOn(key1, out x, out y), "về màn chính"); Near(-0.3, x, 1e-9, "x màn chính");
+                Settings.BarShiftOn(key2, out x, out y); Near(0.4, x, 1e-9, "màn đã có chỗ riêng giữ nguyên");
+            });
+            withSettings("yc040-move-none", () =>
+            {
+                Settings.MoveOldBarPlace(key1);
+                double x, y;
+                Check(!Settings.BarShiftOn(key1, out x, out y), "chưa từng kéo: không tạo khoá");
+            });
+        });
+        Run("Kéo thanh: «each» kẹp trong màn của nó, «one» theo màn dưới chuột (BarPlace.DragArea)", () =>
+        {
+            Check(BarPlace.DragArea(true, scrMain, scrRight).SameAs(scrMain.Work), "each: màn của thanh");
+            Check(BarPlace.DragArea(false, scrMain, scrRight).SameAs(scrRight.Work), "one: màn dưới chuột (YC-003)");
+            // the drag itself: a position held 4 px inside that area
+            var area = BarPlace.DragArea(true, scrMain, scrRight);
+            Eq(area.Right - 400 - 4, BarPlace.Clamp(5000, area.Left, area.Right, 0, 400), "không lọt sang màn 2");
+        });
+        Run("Đứng hình màn 2 (ảnh giả): chỉ chụp màn 2, chỉ Stage 2 đứng; Esc khi chuột ở màn 2 → thoát đứng hình màn 2, ở màn 1 → tắt", () =>
+        {
+            var set = twoBoards();
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            var grabbed = new List<RECT>();
+            var keep = ScreenCapture.Grab;
+            ScreenCapture.Grab = r => { grabbed.Add(r); return ScreenCapture.Opaque(new Bitmap(r.Width, r.Height), r.Width, r.Height); };
+            try
+            {
+                Check(b2.TakeStill(), "đứng hình màn 2");
+                Eq(1, grabbed.Count, "chụp một lần");
+                Check(grabbed[0].SameAs(scrRight.Bounds), "chụp đúng màn 2");
+                Check(b2.Stage.Book.Frozen != null && b1.Stage.Book.Frozen == null, "chỉ Stage 2 đứng hình");
+                Eq("unfreeze", set.At(2000, 10).EscapeStep(false), "Esc ở màn 2: thoát đứng hình");
+                Eq("off", set.At(10, 10).EscapeStep(false), "Esc ở màn 1 (không còn gì để lùi): tắt cả");
+                Eq("choices", set.At(2000, 10).EscapeStep(true), "hàng lựa chọn mở: đóng trước");
+                b1.Stage.SetBoard("green");
+                Check(!b1.TakeStill() && grabbed.Count == 1, "bảng đang mở: không chụp");
+            }
+            finally { ScreenCapture.Grab = keep; }
+        });
+        Run("Phóng riêng từng màn: màn 1 phóng, màn 2 100 %; Ctrl+lăn ở màn 2 không đổi % màn 1", () =>
+        {
+            var set = twoBoards();
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            b1.Stage.SetBoard("green"); b2.Stage.SetBoard("green");
+            for (int i = 0; i < 3; i++) b1.Zoom.In(new PointF(960, 540));
+            float z1 = b1.Zoom.Zoom;
+            Check(z1 > 1.9f && b2.Zoom.Zoom == 1, "màn 1 ~195 %, màn 2 100 %: " + z1);
+            var under = set.At(2500, 300);
+            Check(under == b2, "chuột ở màn 2");
+            Check(under.Zoom.Wheel(120, under.ToLayer(new POINT(2500, 300))), "Ctrl+lăn ở màn 2 phóng");
+            Eq(z1, b1.Zoom.Zoom, "màn 1 giữ %");
+            Check(b2.Zoom.Zoomed, "màn 2 phóng");
+        });
+        Run("Gõ chữ: cỡ chữ theo chiều cao màn (1080 và 2160); khung gõ nằm trong vùng làm việc của màn được chọn", () =>
+        {
+            var low = MonitorBoard.Bare(null);
+            low.Cover(scrMain);
+            var tall = MonitorBoard.Bare(null);
+            tall.Cover(new ScreenInfo { Bounds = new RECT(1920, 0, 5760, 2160), Work = new RECT(1920, 0, 5760, 2100), Scale = 1.5 });
+            Near(2.0, tall.TypingScreenPx / low.TypingScreenPx, 1e-4, "4K gấp đôi");
+            Near(Catalog.TextSizeFraction * 1080, low.TypingScreenPx, 1e-3, "1080p");
+            var size = new Size(600, 200);
+            foreach (var s in new[] { scrMain, scrRight, scrLeft })
+            {
+                var w = s.Work;
+                var at = BarPlace.TypingPanel(w, size, 0.5, 0.5, w.Bottom - 80, w.Bottom - 10, 0, 0, 10, 8);
+                Check(at.X >= w.Left && at.X + size.Width <= w.Right && at.Y >= w.Top && at.Y + size.Height <= w.Bottom, "chỗ đã lưu trong màn " + BarPlace.Key(s.Bounds));
+                Eq(w.Left + (int)Math.Round(0.5 * w.Width), at.X, "theo tỉ lệ của màn đó");
+                var beside = BarPlace.TypingPanel(w, size, -1, -1, w.Bottom - 80, w.Bottom - 10, w.Top, w.Top + 50, 10, 8);
+                Eq(w.Bottom - 80 - 200 - 10, beside.Y, "chưa lưu: ngay trên thanh của màn đó");
+                Check(beside.X >= w.Left && beside.X + size.Width <= w.Right, "giữa màn đó");
+            }
+        });
+        Run("Khung Lớp học: một khung, theo thanh màn chính; thanh màn 2 thu gọn không kéo theo; kéo sang màn 2 thì tránh thanh màn 2", () =>
+        {
+            var set = twoBoards();
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            Check(set.Main == b1 && set.Main.Monitor.SameAs(scrMain.Bounds), "bảng chính ở màn chính");
+            Func<int, int, ScreenInfo> at = (x, y) => BarPlace.Nearest(new[] { scrMain, scrRight }, x, y);
+            Check(set.PanelBoard("", at) == null, "chưa kéo khung: theo bảng chính");
+            b2.Collapsed = true;
+            Check(set.Main == b1 && !b1.Collapsed, "thu gọn thanh màn 2: khung vẫn theo màn chính");
+            Check(set.PanelBoard(key2, at) == b2, "khung ở màn 2: tránh thanh màn 2");
+            Check(set.PanelBoard("5000,0,6000,800", at) == null, "màn đã tháo: về bảng chính");
+            // «one»: the single board, whichever monitor the panel is on
+            var lone = new BoardSet(() => MonitorBoard.Bare(null));
+            lone.Arrange(new[] { scrRight }, false, scrRight);
+            Check(lone.PanelBoard(key1, at) == null && lone.PanelBoard(key2, at) == lone.Main, "«one»: chỉ bảng của thanh");
+        });
+        Run("Chế độ nhớ riêng từng màn: laptop Chuột, máy chiếu Viết; khoá lạ bỏ qua", () =>
+        {
+            withSettings("yc040-mode", () =>
+            {
+                Check(Settings.ScreenTool(key1) == null, "chưa có");
+                Settings.SetScreenTool(key1, "mouse");
+                Settings.SetScreenTool(key2, "draw");
+                Settings.SetScreenTool(key2, "lung tung");
+                Settings.Load();
+                Eq("mouse", Settings.ScreenTool(key1), "màn 1 Chuột");
+                Eq("draw", Settings.ScreenTool(key2), "màn 2 vẫn Vẽ tay (giá trị lạ không ghi)");
+                Check(Settings.ScreenTool(BarPlace.Key(scrLeft.Bounds)) == null, "màn khác chưa có");
+            });
+        });
+        Run("Chế độ «one»: một bảng, một thanh như 1.4.0 (thanh không ghim, kéo sang màn dưới chuột)", () =>
+        {
+            var set = new BoardSet(() => MonitorBoard.Bare(null));
+            set.Arrange(new[] { scrMain, scrRight }, false, scrRight);
+            Eq(1, set.All.Count, "một bảng");
+            Check(!set.Each && set.Main.Monitor.SameAs(scrRight.Bounds), "bảng ở màn của thanh");
+            var tb = new Toolbar { MainButtons = () => BarLayout.Bar(new BarState { InkHex = Catalog.Inks[0][2] }) };
+            Check(!tb.Pinned, "thanh mới không ghim");
+            tb.Pin(scrMain);
+            tb.Unpin();
+            Check(!tb.Pinned, "bỏ ghim khi về «one»");
         });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
