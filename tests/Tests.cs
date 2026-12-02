@@ -3548,6 +3548,271 @@ static class T
                     }
             Check(bad.Count == 0, string.Join(" | ", bad));
         });
+        Console.WriteLine("\nMỗi màn hình một bảng: lõi (YC-039)");
+        var scrMain = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1040), Scale = 1 };
+        var scrRight = new ScreenInfo { Bounds = new RECT(1920, 0, 3200, 800), Work = new RECT(1920, 0, 3200, 800), Scale = 1 };
+        var scrLeft = new ScreenInfo { Bounds = new RECT(-2560, -360, 0, 1080), Work = new RECT(-2560, -360, 0, 1040), Scale = 1.5 };
+        Func<string, Func<MonitorBoard>> bareBoards = tool => () => MonitorBoard.Bare(new ToolState { Tool = tool });
+        // the app's own steps for a press, a move and a release (TeacherApp.Pressed / Frame / Released)
+        Func<BoardSet, int, int, MonitorBoard> pressAt = (set, x, y) =>
+        {
+            var b = set.At(x, y);
+            if (b == null) return null;
+            var sc = b.ToLayer(new POINT(x, y));
+            set.BeginPress(b, sc);
+            b.PressTool(sc);
+            return b;
+        };
+        Action<BoardSet, int, int> moveTo = (set, x, y) =>
+        {
+            if (set.LeftOff(x, y) != null) return;
+            var h = set.Held;
+            if (h != null && !h.PinchHold) h.DragTo(h.ToLayer(new POINT(x, y)), false, null);
+        };
+        Func<BoardSet, MonitorBoard> releaseLeft = set => set.Release();
+        Run("BoardSet.Plan: một màn; hai màn «each»; ba màn có toạ độ âm; hai màn «one» chỉ màn của thanh", () =>
+        {
+            var one = BoardSet.Plan(new[] { scrMain }, true, scrMain);
+            Eq(1, one.Count, "một màn: một bảng");
+            var two = BoardSet.Plan(new[] { scrRight, scrMain }, true, scrRight);
+            Eq(2, two.Count, "hai màn: hai bảng");
+            Check(two[0].Bounds.SameAs(scrMain.Bounds), "màn chính (chứa 0,0) đứng đầu");
+            var threeScr = BoardSet.Plan(new[] { scrRight, scrLeft, scrMain, scrMain }, true, scrMain);
+            Eq(3, threeScr.Count, "ba màn, màn trùng chỉ tính một lần");
+            Check(threeScr[0].Bounds.SameAs(scrMain.Bounds) && threeScr[1].Bounds.SameAs(scrLeft.Bounds) && threeScr[2].Bounds.SameAs(scrRight.Bounds), "chính trước, rồi trái sang phải");
+            var singleScr = BoardSet.Plan(new[] { scrMain, scrRight }, false, scrRight);
+            Eq(1, singleScr.Count, "«one»: một bảng");
+            Check(singleScr[0].Bounds.SameAs(scrRight.Bounds), "«one»: ở màn của thanh");
+            Check(BoardSet.Plan(new[] { scrRight, scrMain }, false, new ScreenInfo())[0].Bounds.SameAs(scrMain.Bounds), "thanh chưa có màn: màn chính");
+            Eq(0, BoardSet.Plan(new[] { new ScreenInfo() }, true, new ScreenInfo()).Count, "màn rỗng không có bảng");
+        });
+        Run("BoardSet.At: đúng mép (mép phải thuộc màn bên cạnh), ngoài mọi màn → null", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            set.Arrange(new[] { scrLeft, scrMain, scrRight }, true, scrMain);
+            Eq(3, set.All.Count, "ba bảng");
+            Check(set.At(1919, 500).Monitor.SameAs(scrMain.Bounds), "x=1919 còn ở màn chính");
+            Check(set.At(1920, 500).Monitor.SameAs(scrRight.Bounds), "x=1920 là màn phải");
+            Check(set.At(-1, -360).Monitor.SameAs(scrLeft.Bounds), "toạ độ âm: màn trái");
+            Check(set.At(0, 0).Monitor.SameAs(scrMain.Bounds), "x=0 là màn chính, không phải màn trái");
+            Check(set.At(2500, 900) == null, "dưới màn phải (thấp hơn): không có bảng");
+            Check(set.At(5000, 10) == null, "ngoài mọi màn");
+            Eq(1, BoardSet.IndexAt(new[] { scrMain, scrRight }, 1920, 0), "IndexAt mép phải");
+            Eq(-1, BoardSet.IndexAt(new[] { scrMain, scrRight }, 3200, 0), "IndexAt ngoài");
+            Check(set.Main.Monitor.SameAs(scrMain.Bounds), "bảng của thanh = màn của thanh");
+        });
+        Run("định tuyến: nhấn-kéo ở màn 2 → nét chỉ ở Stage 2; Hoàn tác màn 2 chỉ gỡ nét đó", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            MonitorBoard b1 = set.At(100, 100), b2 = set.At(2000, 100);
+            Check(b1 != null && b2 != null && b1 != b2, "hai bảng khác nhau");
+            pressAt(set, 300, 300); moveTo(set, 340, 330); moveTo(set, 400, 380); releaseLeft(set);
+            Eq(1, b1.Stage.Current.Marks.Count, "nét ở màn 1");
+            Check(pressAt(set, 2000, 200) == b2, "nhấn ở màn 2 về bảng 2");
+            Check(set.Held == b2 && b2.LeftHeld && !b1.LeftHeld, "đang giữ ở bảng 2");
+            moveTo(set, 2050, 240); moveTo(set, 2100, 300);
+            Check(b2.Stage.IsDrawing && !b1.Stage.IsDrawing, "chỉ bảng 2 đang vẽ");
+            Check(releaseLeft(set) == b2, "buông kết thúc ở bảng 2");
+            Eq(1, b2.Stage.Current.Marks.Count, "nét ở Stage 2");
+            Eq(1, b1.Stage.Current.Marks.Count, "Stage 1 không thêm nét");
+            var pts = ((PenMark)b2.Stage.Current.Marks[0]).Pts;
+            Check(pts[0].X < 200 && pts[0].X >= 0, "nét theo toạ độ của màn 2 (bắt đầu từ mép trái của nó)");
+            b2.Stage.Undo();
+            Eq(0, b2.Stage.Current.Marks.Count, "Hoàn tác màn 2 gỡ nét");
+            Eq(1, b1.Stage.Current.Marks.Count, "nét màn 1 còn nguyên");
+            Check(b1.Stage.CanUndo && !b2.Stage.CanUndo, "lịch sử Hoàn tác riêng");
+        });
+        Run("trạng thái riêng: đổi màu/độ dày màn 1 → Stage 1 xanh, Stage 2 vẫn đỏ", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            b1.ApplyTools(); b2.ApplyTools();
+            Eq(Catalog.Hex("C62828"), b2.Stage.InkColor, "mặc định đỏ");
+            b1.Tools.Ink = "blue"; b1.Tools.PenWidth = "thick";
+            b1.ApplyTools(); b2.ApplyTools();
+            Eq(Catalog.Hex("1E5AA8"), b1.Stage.InkColor, "màn 1 xanh");
+            Eq(Catalog.Hex("C62828"), b2.Stage.InkColor, "màn 2 vẫn đỏ");
+            Check(b1.Stage.WidthFactor != b2.Stage.WidthFactor || Catalog.WidthFactorOf("thick") == Catalog.WidthFactorOf("medium"), "độ dày riêng");
+            Check(b1.Tools != b2.Tools, "mỗi bảng một ToolState");
+        });
+        Run("bộ bắt chuột: màn 1 Chuột, màn 2 Viết → chỉ khung màn 2; nhấn màn 1 đi xuống Windows, màn 2 bị giữ", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            b1.Tools.Tool = "mouse";
+            var plan = BoardSet.CapturePlan(set.All);
+            Eq(1, plan.Length, "một khung");
+            Check(plan[0].Bounds.SameAs(scrRight.Bounds), "khung của màn 2");
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, CaptureAreas = plan, BypassProbe = () => false, Report = e => seen.Add(e) };
+            Check(!gate.Decide(Win32.Wm.LButtonDown, false, new POINT(500, 500)), "nhấn ở màn 1 (Chuột) đi xuống Windows");
+            Check(!gate.Decide(Win32.Wm.LButtonUp, false, new POINT(500, 500)), "buông ở màn 1");
+            Check(!gate.Decide(Win32.Wm.MouseMove, false, new POINT(500, 500)) && seen.Count == 0, "di chuột ở màn 1 không báo");
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(2500, 300)), "nhấn ở màn 2 (Viết) bị giữ");
+            Check(gate.Decide(Win32.Wm.LButtonUp, false, new POINT(2500, 300)), "buông ở màn 2");
+            b2.Tools.Tool = "mouse";
+            Eq(0, BoardSet.CapturePlan(set.All).Length, "cả hai Chuột: không khung nào (app thôi bắt chuột)");
+            b1.Tools.Tool = "pointer";
+            Check(BoardSet.CapturePlan(set.All)[0].Bounds.SameAs(scrMain.Bounds), "màn 1 Chỉ: khung màn 1");
+        });
+        Run("bộ bắt chuột: màn Chuột vẫn bắt khi đang đặt ảnh hoặc đứng hình; lăn chuột theo màn dưới chuột", () =>
+        {
+            var set = new BoardSet(bareBoards("mouse"));
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            Eq(0, BoardSet.CapturePlan(set.All).Length, "cả hai Chuột");
+            b2.Stage.Pictures.Begin(PictureMark.FromBytes(Png(40, 30)), new PointF(100, 100));
+            Check(BoardSet.CapturePlan(set.All).Length == 1 && BoardSet.CapturePlan(set.All)[0].Bounds.SameAs(scrRight.Bounds), "đang đặt ảnh ở màn 2: bắt ở màn 2");
+            b2.Stage.Pictures.Cancel();
+            b1.Stage.Freeze(new Bitmap(1920, 1080));
+            var plan = BoardSet.CapturePlan(set.All);
+            Check(plan.Length == 1 && plan[0].Bounds.SameAs(scrMain.Bounds) && plan[0].NoBypass, "đứng hình màn 1: bắt ở màn 1, không cho phím bấm xuyên");
+            b1.Stage.Unfreeze();
+            // wheel: board 1 zoomed in on a board page, board 2 not
+            b1.Tools.Tool = "draw"; b2.Tools.Tool = "draw";
+            b1.Stage.SetBoard("green"); b2.Stage.SetBoard("green");
+            Check(b1.Zoom.In(new PointF(960, 540)), "phóng màn 1");
+            plan = BoardSet.CapturePlan(set.All);
+            Check(plan[0].Pans && !plan[1].Pans, "chỉ màn 1 được lăn để dời trang");
+            bool ctrl = false;
+            var gate = new ClickGate { Capturing = true, WheelZooms = true, WheelPans = true, CaptureAreas = plan, BypassProbe = () => false, KeyProbe = vk => ctrl && vk == Win32.Vk.Ctrl, Report = e => { } };
+            Check(gate.Decide(ClickGate.WmMouseWheel, false, new POINT(500, 400), 120u << 16), "lăn thường ở màn 1 (đã phóng): của Phấn Trắng");
+            Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(2500, 400), 120u << 16), "lăn thường ở màn 2 (100%): đi xuống Windows");
+            ctrl = true;
+            Check(gate.Decide(ClickGate.WmMouseWheel, false, new POINT(2500, 400), 120u << 16), "Ctrl+lăn ở màn 2: phóng màn 2");
+            Check(!gate.Decide(ClickGate.WmMouseWheel, false, new POINT(5000, 400), 120u << 16), "ngoài mọi màn: đi xuống");
+        });
+        Run("kéo nét từ màn 2 sang màn 1 → nét kết thúc, không kẹt «đang giữ»", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            MonitorBoard b1 = set.At(10, 10), b2 = set.At(2000, 10);
+            pressAt(set, 2300, 400); moveTo(set, 2250, 420); moveTo(set, 2000, 420);
+            Check(b2.Stage.IsDrawing, "đang vẽ ở màn 2");
+            moveTo(set, 1900, 420);
+            Check(set.Held == null && !b2.LeftHeld && !b2.Stage.IsDrawing, "ra khỏi màn 2: nét kết thúc, hết giữ");
+            moveTo(set, 1500, 420);
+            Eq(0, b1.Stage.Current.Marks.Count, "không vẽ sang màn 1");
+            Check(releaseLeft(set) == null, "buông sau đó: không còn gì để kết thúc");
+            Eq(1, b2.Stage.Current.Marks.Count, "nét ở màn 2 giữ nguyên");
+            Check(pressAt(set, 500, 500) == b1 && set.Held == b1, "nhấn lại ở màn 1 bình thường");
+            releaseLeft(set);
+        });
+        Run("chế độ «one»: chỉ một bảng, theo thanh sang màn khác vẫn là bảng đó (giữ trang)", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            var first = set.Main;
+            var ch = set.Arrange(new[] { scrMain }, false, scrMain);
+            Eq(1, set.All.Count, "một bảng");
+            Check(ch.Moved.Contains(first) && first.Monitor.SameAs(scrMain.Bounds), "đặt lên màn của thanh");
+            first.Stage.SetBoard("green");
+            pressAt(set, 300, 300); moveTo(set, 360, 360); releaseLeft(set);
+            Eq(1, first.Stage.Current.Marks.Count, "một nét trên trang bảng");
+            var left = new List<MonitorBoard>();
+            ch = set.Arrange(new[] { scrRight }, false, scrRight, b => left.Add(b));
+            Check(set.Main == first && set.All.Count == 1, "vẫn một bảng, cùng đối tượng");
+            Check(left.Contains(first) && first.Monitor.SameAs(scrRight.Bounds), "báo rời màn cũ rồi phủ màn mới");
+            Eq(1, first.Stage.Current.Marks.Count, "nét trang bảng còn");
+            Check(set.At(500, 500) == null && set.At(2000, 10) == first, "màn cũ thành chuột thường");
+            Eq(1, BoardSet.CapturePlan(set.All).Length, "một khung bắt chuột");
+            ch = set.Arrange(new[] { scrRight }, false, scrRight);
+            Eq(0, ch.Moved.Count + ch.Added.Count + ch.Gone.Count, "không đổi gì thì không làm gì");
+        });
+        Run("chế độ «each»: màn tháo ra thì bảng được giữ, cắm lại cùng chỗ → cùng Stage, nét còn", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            var b2 = set.At(2000, 10);
+            b2.Show();
+            pressAt(set, 2000, 100); moveTo(set, 2100, 200); releaseLeft(set);
+            var ch = set.Arrange(new[] { scrMain }, true, scrMain);
+            Check(ch.Gone.Contains(b2) && !b2.Visible && set.All.Count == 1, "màn 2 tháo: bảng 2 ẩn, còn một bảng");
+            ch = set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            Check(ch.Added.Contains(b2) && set.At(2000, 10) == b2, "cắm lại: đúng bảng cũ");
+            Eq(1, b2.Stage.Current.Marks.Count, "nét còn");
+        });
+        Run("chế độ «each»: bảng đang dùng (một màn) ở lại màn của thanh; Main theo thanh", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            var first = set.Main;
+            set.Arrange(new[] { scrRight }, false, scrRight);
+            set.Arrange(new[] { scrMain, scrRight }, true, scrRight);
+            Check(set.At(2000, 10) == first && set.Main == first, "bảng cũ ở màn của thanh (màn phải)");
+            set.Arrange(new[] { scrMain, scrRight }, true, scrMain);
+            Check(set.Main == set.At(10, 10) && set.Main != first, "thanh sang màn chính: Main là bảng màn chính");
+        });
+        Run("ClickGate.CaptureAreas: rỗng hay một khung rỗng = cả desktop như cũ; CaptureArea đặt một khung", () =>
+        {
+            var gate = new ClickGate { Capturing = true, BypassProbe = () => false, Report = e => { } };
+            gate.CaptureAreas = new GateArea[0];
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(-9000, 9000)), "mảng rỗng: cả desktop");
+            gate.Decide(Win32.Wm.LButtonUp, false, new POINT(-9000, 9000));
+            gate.CaptureAreas = new[] { new GateArea(new RECT(), true, true) };
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(9000, 9000)), "một khung rỗng: cả desktop");
+            gate.Decide(Win32.Wm.LButtonUp, false, new POINT(9000, 9000));
+            gate.CaptureArea = new RECT(0, 0, 100, 100);
+            Eq(1, gate.CaptureAreas.Length, "một khung");
+            Check(gate.CaptureArea.SameAs(new RECT(0, 0, 100, 100)), "đọc lại khung");
+            Check(!gate.Decide(Win32.Wm.LButtonDown, false, new POINT(100, 50)), "ngoài khung");
+            gate.CaptureAreas = new[] { new GateArea(new RECT(0, 0, 100, 100), true, false), new GateArea(new RECT(100, 0, 200, 100), true, false) };
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, new POINT(150, 50)), "khung thứ hai");
+            Check(gate.Decide(Win32.Wm.LButtonUp, false, new POINT(250, 50)), "buông ngoài vẫn của bảng (đã giữ)");
+        });
+        Run("ToolState: bảng mới theo lựa chọn đã lưu; đổi trên bảng nào thì lưu làm mặc định; đổi từ ngoài chỉ vào bảng được chỉ", () =>
+        {
+            string folder = Path.Combine(Tmp, "yc039-tools");
+            Directory.CreateDirectory(folder);
+            Settings.Dir = folder;
+            try
+            {
+                Settings.Load();
+                Eq("one", Settings.ToolbarScreens, "mặc định nội bộ vẫn «one» (YC-040 mới đổi)");
+                Check(!Settings.EachScreen, "không phải each");
+                Settings.ToolbarScreens = "each"; Check(Settings.EachScreen, "each");
+                Settings.ToolbarScreens = "lung tung"; Eq("one", Settings.ToolbarScreens, "giá trị lạ: one");
+                Settings.InkChoice = "white"; Settings.Tool = "hl";
+                var a = ToolState.FromSettings();
+                Eq("white", a.Ink, "bảng mới: màu đã lưu"); Eq("hl", a.Tool, "bảng mới: công cụ đã lưu");
+                var b = a.Copy();
+                b.Ink = "blue"; b.Tool = "shape"; b.WriteTool = "shape";
+                b.SaveAsDefault();
+                Eq("blue", Settings.InkChoice, "đổi trên bảng: lưu làm mặc định");
+                Eq("shape", Settings.Tool, "công cụ lưu");
+                Eq("white", a.Ink, "bảng kia không đổi");
+                var before = ToolState.FromSettings();
+                Settings.Pointer = "laser";   // from Cài đặt
+                var target = a.Copy();
+                Check(ToolState.Carry(before, ToolState.FromSettings(), target), "có thay đổi");
+                Eq("laser", target.Pointer, "đổi từ ngoài vào bảng được chỉ");
+                Eq("white", target.Ink, "chỉ thứ đã đổi");
+                Check(!ToolState.Carry(before, before, target), "không đổi gì");
+            }
+            finally { Settings.Dir = null; Settings.Load(); }
+        });
+        Run("Win32.Screens: không rỗng, màn chính đứng đầu, toạ độ thật", () =>
+        {
+            var list = Win32.Screens();
+            Check(list.Count >= 1, "ít nhất một màn");
+            Check(list.All(s => s.Bounds.Width > 0 && s.Bounds.Height > 0 && s.Scale > 0), "khung và DPI hợp lệ");
+            Check(list[0].Bounds.Contains(0, 0), "màn chính đầu tiên");
+            Check(BoardSet.Order(list.AsEnumerable().Reverse()).Select(s => BarPlace.Key(s.Bounds)).SequenceEqual(list.Select(s => BarPlace.Key(s.Bounds))), "thứ tự ổn định");
+        });
+        Run("MonitorBoard có lớp kính thật: phủ màn, giữ trang khi đổi màn, chạm báo kèm bảng", () =>
+        {
+            var b = new MonitorBoard(new ScreenLayer(), new ToolState { Tool = "draw" });
+            Check(b.Layer != null && b.Stage == b.Layer.Stage, "Stage của lớp");
+            b.Cover(scrRight);
+            Check(b.Monitor.SameAs(scrRight.Bounds) && b.Stage.W == 1280 && b.Stage.H == 800, "phủ màn 2");
+            Check(b.ToLayer(new POINT(1930, 10)) == new PointF(10, 10), "toạ độ lớp theo màn");
+            Check(b.Owns(1920, 0) && !b.Owns(1919, 0), "mép trái thuộc bảng");
+            b.Stage.SetBoard("green");
+            b.Stage.AddStamp("diem10", new PointF(100, 100));
+            b.Cover(scrMain);
+            Eq(1, b.Stage.Current.Marks.Count, "đổi màn: trang bảng còn");
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
