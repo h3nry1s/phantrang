@@ -3798,6 +3798,9 @@ static class T
             Check(list.Count >= 1, "ít nhất một màn");
             Check(list.All(s => s.Bounds.Width > 0 && s.Bounds.Height > 0 && s.Scale > 0), "khung và DPI hợp lệ");
             Check(list[0].Bounds.Contains(0, 0), "màn chính đầu tiên");
+            var found = Win32.ScreensFound();
+            Eq(list.Count, found.Count, "ScreensFound cùng số màn (YC-043)");
+            Check(found.All(s => s.Device != null && s.Device.Length > 0 && s.Device.Length < 32 && s.Device.StartsWith(@"\\.\")), "mỗi màn có tên (MONITORINFOEX): " + string.Join(" ", found.Select(s => s.Device)));
             Check(BoardSet.Order(list.AsEnumerable().Reverse()).Select(s => BarPlace.Key(s.Bounds)).SequenceEqual(list.Select(s => BarPlace.Key(s.Bounds))), "thứ tự ổn định");
         });
         Run("MonitorBoard có lớp kính thật: phủ màn, giữ trang khi đổi màn, chạm báo kèm bảng", () =>
@@ -4088,6 +4091,200 @@ static class T
             Check(!tb.Pinned, "bỏ ghim khi về «one»");
         });
         DrawFast();
+
+        Console.WriteLine("\nCắm/tháo màn hình khi đang bật (YC-043)");
+        var dMain = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1040), Scale = 1, Device = @"\\.\DISPLAY1" };
+        var dProj = new ScreenInfo { Bounds = new RECT(1920, 0, 3200, 800), Work = new RECT(1920, 0, 3200, 800), Scale = 1, Device = @"\\.\DISPLAY2" };
+        // what TeacherApp.LookAtScreens does with a list of monitors found now: nothing when it is the same or empty
+        Func<BoardSet, List<ScreenInfo>[], ScreenInfo[], Action<MonitorBoard>, BoardSet.Changes> look = (set, now, found, leaving) =>
+        {
+            var list = BoardSet.Order(found);
+            if (!BoardSet.ScreensChanged(now[0], list)) return null;
+            now[0] = list;
+            return set.Arrange(list, true, list[0], leaving);
+        };
+        Func<MonitorBoard, PointF, PointF, int> drawLine = (b, a, z) =>
+        {
+            b.Stage.BeginStroke(a, false);
+            b.Stage.ExtendStroke(z);
+            b.Stage.EndAll();
+            return b.Stage.Current.Marks.Count;
+        };
+        Run("BoardSet.ScreensChanged: giống hệt → không; rỗng/chỉ màn cỡ 0 (Win+P đang đổi) → không; thêm/bớt, đổi độ phân giải, vùng làm việc, DPI, tên màn → có", () =>
+        {
+            var two = new List<ScreenInfo> { dMain, dProj };
+            Check(!BoardSet.ScreensChanged(two, new[] { dMain, dProj }), "giống hệt");
+            Check(!BoardSet.ScreensChanged(two, new ScreenInfo[0]), "rỗng: bỏ qua lần này");
+            Check(!BoardSet.ScreensChanged(two, null), "null: bỏ qua");
+            Check(!BoardSet.ScreensChanged(two, new[] { new ScreenInfo() }), "chỉ màn cỡ 0: bỏ qua");
+            Check(BoardSet.ScreensChanged(two, new[] { dMain }), "tháo màn 2");
+            Check(BoardSet.ScreensChanged(new List<ScreenInfo> { dMain }, two), "cắm màn 2");
+            var lowRes = dMain; lowRes.Bounds = new RECT(0, 0, 1280, 720); lowRes.Work = new RECT(0, 0, 1280, 680);
+            Check(BoardSet.ScreensChanged(two, new[] { lowRes, dProj }), "đổi độ phân giải");
+            var taskbar = dMain; taskbar.Work = new RECT(0, 40, 1920, 1080);
+            Check(BoardSet.ScreensChanged(two, new[] { taskbar, dProj }), "thanh tác vụ dời chỗ");
+            var dpi = dProj; dpi.Scale = 1.5;
+            Check(BoardSet.ScreensChanged(two, new[] { dMain, dpi }), "đổi DPI");
+            var other = dProj; other.Device = @"\\.\DISPLAY3";
+            Check(BoardSet.ScreensChanged(two, new[] { dMain, other }), "máy chiếu khác cắm đúng chỗ cũ");
+            Check(BoardSet.ScreensChanged(null, two), "chưa có danh sách");
+        });
+        Run("Cắm máy chiếu khi đang bật: màn mới có bảng mới; tháo ra: bảng ẩn nhưng giữ; cắm lại: cùng Stage, nét còn; danh sách rỗng không đổi gì", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            var now = new[] { new List<ScreenInfo>() };
+            look(set, now, new[] { dMain }, null);
+            var b1 = set.Main;
+            Eq(1, set.All.Count, "lúc bật: một màn, một bảng");
+            Eq(1, drawLine(b1, new PointF(10, 10), new PointF(200, 200)), "nét màn 1");
+            var ch = look(set, now, new[] { dProj, dMain }, null);
+            Check(ch != null && ch.Added.Count == 1 && ch.Gone.Count == 0 && ch.Moved.Count == 1, "cắm màn 2: thêm một bảng (đặt lên màn 2)");
+            var b2 = ch.Added[0];
+            Check(b2 != b1 && set.At(2000, 10) == b2 && set.Main == b1 && !ch.Moved.Contains(b1), "bảng mới ở màn 2; bảng màn 1 không động tới");
+            b2.Show();
+            b2.Stage.SetBoard("green");
+            Eq(1, drawLine(b2, new PointF(10, 10), new PointF(300, 100)), "nét trên trang bảng màn 2");
+            var stage2 = b2.Stage;
+            Check(look(set, now, new ScreenInfo[0], null) == null && set.All.Count == 2, "danh sách rỗng một khoảnh khắc: không đổi gì");
+            Check(look(set, now, new[] { dMain, dProj }, null) == null, "giống hệt: không làm gì");
+            ch = look(set, now, new[] { dMain }, null);
+            Check(ch.Gone.Contains(b2) && !b2.Visible && set.All.Count == 1 && set.At(2000, 10) == null, "tháo màn 2: bảng 2 ẩn, bỏ khỏi danh sách dùng");
+            Check(set.Main == b1 && b1.Stage.Current.Marks.Count == 1, "màn 1 nguyên");
+            ch = look(set, now, new[] { dMain, dProj }, null);
+            Check(ch.Added.Count == 1 && ch.Added[0] == b2 && b2.Stage == stage2, "cắm lại: đúng bảng cũ, cùng Stage");
+            Check(ch.Moved.Count == 0, "cùng chỗ: không phủ lại");
+            Eq("green", b2.Stage.Board, "trang bảng còn mở");
+            Eq(1, b2.Stage.Current.Marks.Count, "nét còn");
+        });
+        Run("Màn cắm lại ở chỗ khác hay độ phân giải khác (cùng tên màn) → lấy lại bảng của nó; máy chiếu khác cắm đúng chỗ cũ → bảng ở chỗ đó", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            var now = new[] { new List<ScreenInfo>() };
+            look(set, now, new[] { dMain, dProj }, null);
+            var b2 = set.At(2000, 10);
+            b2.Stage.SetBoard("green");
+            drawLine(b2, new PointF(10, 10), new PointF(100, 100));
+            look(set, now, new[] { dMain }, null);
+            var leftSide = dProj; leftSide.Bounds = new RECT(-1280, 0, 0, 1024); leftSide.Work = leftSide.Bounds;
+            var ch = look(set, now, new[] { dMain, leftSide }, null);
+            Check(ch.Added.Contains(b2) && ch.Moved.Contains(b2) && set.At(-10, 10) == b2, "cùng tên màn, đặt bên trái, 1280×1024: bảng 2 cũ");
+            Eq(1, b2.Stage.Current.Marks.Count, "nét còn");
+            look(set, now, new[] { dMain }, null);
+            var other = leftSide; other.Device = @"\\.\DISPLAY3";
+            ch = look(set, now, new[] { dMain, other }, null);
+            Check(ch.Added.Count == 1 && ch.Added[0] == b2, "máy chiếu khác đúng chỗ cũ của bảng 2: bảng 2");
+        });
+        Run("Đổi độ phân giải / xoay cùng màn: cùng bảng, phủ lại (Cover), trang và nét còn; không có tên màn: theo góc trên-trái", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            var now = new[] { new List<ScreenInfo>() };
+            look(set, now, new[] { dMain, dProj }, null);
+            MonitorBoard b1 = set.Main, b2 = set.At(2000, 10);
+            b1.Stage.SetBoard("green");
+            drawLine(b1, new PointF(10, 10), new PointF(300, 300));
+            var left = new List<MonitorBoard>();
+            var low = dMain; low.Bounds = new RECT(0, 0, 1280, 720); low.Work = new RECT(0, 0, 1280, 680);
+            var ch = look(set, now, new[] { low, dProj }, b => left.Add(b));
+            Check(ch.Added.Count == 0 && ch.Gone.Count == 0 && ch.Moved.Count == 1 && ch.Moved[0] == b1, "chỉ bảng 1 phủ lại");
+            Check(left.Contains(b1) && !left.Contains(b2), "báo rời màn cũ (kết thúc nét, thoát đứng hình) cho bảng 1");
+            Check(b1.Monitor.SameAs(low.Bounds) && set.Main == b1 && set.At(2000, 10) == b2, "bảng 1 phủ 1280×720, vẫn là bảng chính");
+            Eq("green", b1.Stage.Board, "trang bảng còn");
+            Eq(1, b1.Stage.Current.Marks.Count, "nét còn");
+            var turned = dProj; turned.Bounds = new RECT(1280, 0, 2080, 1280); turned.Work = turned.Bounds;
+            ch = look(set, now, new[] { low, turned }, null);
+            Check(ch.Moved.Count == 1 && ch.Moved[0] == b2 && ch.Added.Count == 0, "màn 2 xoay và dời: cùng bảng 2");
+
+            var plain = new BoardSet(bareBoards("draw"));
+            var pnow = new[] { new List<ScreenInfo>() };
+            look(plain, pnow, new[] { scrMain }, null);
+            var p1 = plain.Main;
+            p1.Stage.SetBoard("green");
+            drawLine(p1, new PointF(10, 10), new PointF(50, 50));
+            var smaller = scrMain; smaller.Bounds = new RECT(0, 0, 1366, 768);
+            ch = look(plain, pnow, new[] { smaller }, null);
+            Check(ch.Moved.Count == 1 && ch.Moved[0] == p1 && ch.Added.Count == 0, "không tên màn, cùng góc (0, 0): cùng bảng");
+            Eq(1, p1.Stage.Current.Marks.Count, "nét còn");
+        });
+        Run("Win+P: Mở rộng → Nhân bản → Mở rộng; Chỉ màn hình thứ hai → Mở rộng: mỗi màn lấy lại bảng của nó", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            var now = new[] { new List<ScreenInfo>() };
+            look(set, now, new[] { dMain, dProj }, null);
+            MonitorBoard b1 = set.Main, b2 = set.At(2000, 10);
+            b1.Stage.SetBoard("green"); b2.Stage.SetBoard("white");   // ink on the live screen goes with a new resolution (YC-005); board pages stay
+            drawLine(b1, new PointF(10, 10), new PointF(100, 10));
+            drawLine(b2, new PointF(10, 10), new PointF(10, 100));
+            drawLine(b2, new PointF(20, 10), new PointF(20, 100));
+            // Duplicate: Windows names one monitor, often at the projector's resolution
+            var clone = dMain; clone.Bounds = new RECT(0, 0, 1024, 768); clone.Work = new RECT(0, 0, 1024, 728);
+            var ch = look(set, now, new[] { clone }, null);
+            Check(set.All.Count == 1 && set.Main == b1 && ch.Gone.Contains(b2) && ch.Moved.Contains(b1), "Nhân bản: một bảng (màn 1, phủ lại), bảng 2 giữ");
+            ch = look(set, now, new[] { dMain, dProj }, null);
+            Check(set.Main == b1 && set.At(2000, 10) == b2 && ch.Added.Contains(b2), "Mở rộng lại: bảng 1 ở màn 1, bảng 2 ở màn 2");
+            Eq(1, b1.Stage.Current.Marks.Count, "nét màn 1 còn");
+            Eq(2, b2.Stage.Current.Marks.Count, "nét màn 2 còn");
+            // Second screen only: the projector alone becomes the main monitor, at (0, 0) and the laptop's size
+            var only2 = dProj; only2.Bounds = new RECT(0, 0, 1920, 1080); only2.Work = only2.Bounds;
+            ch = look(set, now, new[] { only2 }, null);
+            Check(set.All.Count == 1 && set.Main == b2 && ch.Gone.Contains(b1), "Chỉ màn hình thứ hai: bảng 2 (theo tên màn), không phải bảng 1 cùng toạ độ");
+            ch = look(set, now, new[] { dMain, dProj }, null);
+            Check(set.Main == b1 && set.At(2000, 10) == b2, "Mở rộng lại: đúng chỗ");
+            Eq(1, b1.Stage.Current.Marks.Count, "nét màn 1 còn");
+            Eq(2, b2.Stage.Current.Marks.Count, "nét màn 2 còn");
+        });
+        Run("Tháo màn khi đang giữ chuột vẽ ở đó: nét kết thúc, LeftHeld hết, nhả chuột sau không lỗi; nhấn màn kia bình thường", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            var now = new[] { new List<ScreenInfo>() };
+            look(set, now, new[] { dMain, dProj }, null);
+            var b2 = set.At(2000, 10);
+            Check(pressAt(set, 2000, 100) == b2, "nhấn ở màn 2");
+            moveTo(set, 2100, 200);
+            Check(b2.Stage.IsDrawing && b2.LeftHeld && set.Held == b2, "đang vẽ ở màn 2");
+            var left = new List<MonitorBoard>();
+            look(set, now, new[] { dMain }, b => left.Add(b));
+            Check(left.Contains(b2), "báo rời màn");
+            Check(!b2.LeftHeld && set.Held == null && !b2.Stage.IsDrawing, "không kẹt: hết giữ, hết vẽ");
+            Eq(1, b2.Stage.Current.Marks.Count, "nét đã vẽ được giữ lại");
+            Check(releaseLeft(set) == null, "nhả chuột sau đó: không bảng nào");
+            moveTo(set, 2200, 300);
+            Eq(1, b2.Stage.Current.Marks.Count, "rê tiếp không vẽ thêm");
+            Check(pressAt(set, 300, 300) == set.Main, "nhấn màn 1");
+            moveTo(set, 400, 400);
+            Check(releaseLeft(set) == set.Main && set.Main.Stage.Current.Marks.Count == 1, "vẽ ở màn 1 bình thường");
+        });
+        Run("Tháo màn đang đứng hình: thoát đứng hình, ảnh chụp được giải phóng; cắm lại: màn sống, không đứng", () =>
+        {
+            var set = new BoardSet(bareBoards("pointer"));
+            var now = new[] { new List<ScreenInfo>() };
+            look(set, now, new[] { dMain, dProj }, null);
+            var b2 = set.At(2000, 10);
+            var keep = ScreenCapture.Grab;
+            ScreenCapture.Grab = r => ScreenCapture.Opaque(new Bitmap(r.Width, r.Height), r.Width, r.Height);
+            try
+            {
+                Check(b2.TakeStill(), "đứng hình màn 2");
+                var shot = b2.Stage.Book.Frozen.Backdrop;
+                // TeacherApp.LeaveMonitor → ExitFreeze → Stage.Unfreeze
+                look(set, now, new[] { dMain }, b => b.Stage.Unfreeze());
+                Check(b2.Stage.Book.Frozen == null, "hết đứng hình");
+                bool freed;
+                try { var w = shot.Width; freed = w < 0; } catch (ArgumentException) { freed = true; }
+                Check(freed, "ảnh chụp đã giải phóng");
+                look(set, now, new[] { dMain, dProj }, b => b.Stage.Unfreeze());
+                Check(set.At(2000, 10) == b2 && b2.Stage.Book.Frozen == null, "cắm lại: bảng 2, màn sống");
+            }
+            finally { ScreenCapture.Grab = keep; }
+        });
+        Run("Chế độ «one» không đổi: một bảng theo thanh, màn có tên cũng vậy", () =>
+        {
+            var set = new BoardSet(bareBoards("draw"));
+            var first = set.Main;
+            set.Arrange(new[] { dMain, dProj }, false, dProj);
+            Check(set.All.Count == 1 && set.Main == first && first.Monitor.SameAs(dProj.Bounds), "một bảng, ở màn của thanh");
+            set.Arrange(new[] { dMain }, false, dMain);
+            Check(set.All.Count == 1 && set.Main == first && first.Monitor.SameAs(dMain.Bounds), "màn của thanh mất: cùng bảng về màn chính");
+        });
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
