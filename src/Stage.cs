@@ -680,9 +680,10 @@ namespace PhanTrang
             if (pen == null) return;
             var last = pen.Pts[pen.Pts.Count - 1];
             if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) < 1.5f) return;   // ignore jitter
-            Touch(pen.Bounds);
+            // only the end of the line changes: the old last piece with its round end, then the new pieces
+            Touch(pen.TailBounds(2));
             pen.Add(p);
-            Touch(pen.Bounds);
+            Touch(pen.TailBounds(3));
         }
 
         public void BeginShape(string kind, PointF from, PointF to)

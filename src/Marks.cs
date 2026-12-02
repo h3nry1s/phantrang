@@ -119,6 +119,32 @@ namespace PhanTrang
 
         public void AddRange(IEnumerable<PointF> pts) { foreach (var p in pts) Add(p); }
 
+        /// <summary>
+        /// The area the last 'segments' pieces of the line can cover (with its width and shadow). The spline through
+        /// the points is local: adding a point only changes the last piece and the one before it, so while the line is
+        /// being drawn only this tail has to be painted again, not the whole line.
+        /// </summary>
+        public RectangleF TailBounds(int segments)
+        {
+            int n = Pts.Count;
+            if (n == 0) return RectangleF.Empty;
+            int from = Math.Max(0, n - 1 - Math.Max(1, segments));
+            float l = Pts[from].X, t = Pts[from].Y, r = l, b = t;
+            Action<float, float> take = (x, y) => { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; };
+            for (int i = from; i < n; i++) take(Pts[i].X, Pts[i].Y);
+            // a piece i -> i+1 bulges toward its control points p(i) ± k·(p(i+1) − p(i−1)); GDI+ uses k = 0.3 × tension
+            // (0.135 here), 0.5 is a safe ceiling
+            const float k = 0.5f;
+            for (int i = from; i + 1 < n; i++)
+            {
+                PointF before = Pts[Math.Max(0, i - 1)], a = Pts[i], c = Pts[i + 1], after = Pts[Math.Min(n - 1, i + 2)];
+                take(a.X + k * (c.X - before.X), a.Y + k * (c.Y - before.Y));
+                take(c.X - k * (after.X - a.X), c.Y - k * (after.Y - a.Y));
+            }
+            float pad = LineWidth + 6;
+            return RectangleF.FromLTRB(l - pad, t - pad, r + pad, b + pad);
+        }
+
         public override void Rescale(float k, PointF shift)
         {
             var old = Pts.ToArray();

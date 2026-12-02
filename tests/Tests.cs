@@ -4087,10 +4087,240 @@ static class T
             tb.Unpin();
             Check(!tb.Pinned, "bỏ ghim khi về «one»");
         });
+        DrawFast();
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
         return fail == 0 ? 0 : 1;
+    }
+
+    // ---------------- YC-045 / YC-044: drawing fast, looking exactly the same ----------------
+
+    static int[] Pixels(Bitmap b)
+    {
+        var data = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            var px = new int[b.Width * b.Height];
+            for (int y = 0; y < b.Height; y++) System.Runtime.InteropServices.Marshal.Copy(data.Scan0 + y * data.Stride, px, y * b.Width, b.Width);
+            return px;
+        }
+        finally { b.UnlockBits(data); }
+    }
+
+    /// <summary>
+    /// Null when the two pictures are the same; tolerated: anti-aliasing noise (each channel off by ≤ 2) on ≤ 0.1 % of
+    /// the pixels. Otherwise says how they differ.
+    /// </summary>
+    static string Unlike(Bitmap want, Bitmap got)
+    {
+        if (want.Width != got.Width || want.Height != got.Height) return "cỡ khác";
+        int[] a = Pixels(want), b = Pixels(got);
+        int n = 0, worst = 0, at = -1;
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (a[i] == b[i]) continue;
+            n++;
+            if (at < 0) at = i;
+            for (int s = 0; s < 32; s += 8) worst = Math.Max(worst, Math.Abs(((a[i] >> s) & 255) - ((b[i] >> s) & 255)));
+        }
+        if (n == 0 || (n * 1000L <= a.Length && worst <= 2)) return null;
+        return n + " điểm ảnh khác (" + (100.0 * n / a.Length).ToString("0.000") + " %), lệch tối đa " + worst + ", điểm đầu (" + at % want.Width + ", " + at / want.Width + ")";
+    }
+
+    /// <summary>
+    /// How the canvas looks drawn the plain way, every time from nothing (as before YC-044): the ground (board paper,
+    /// the frozen screen or nothing), then every mark in order through the view.
+    /// </summary>
+    static Bitmap Reference(Stage s, double now)
+    {
+        float z = s.PageZoom;
+        var pan = z != 1 ? new PointF(s.View.PanX, s.View.PanY) : PointF.Empty;
+        var b = s.Book.OnBoard ? Paper.Make(s.Board, s.W, s.H, s.RefH, z, pan) : new Bitmap(s.W, s.H, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(b))
+        {
+            var f = s.Book.Frozen;
+            if (f != null)
+            {
+                var seen = z != 1 ? s.View.ToPage(new RectangleF(0, 0, s.W, s.H)) : new RectangleF(0, 0, s.W, s.H);
+                using (var ia = new ImageAttributes())
+                {
+                    ia.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                    g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                    g.InterpolationMode = z != 1 ? System.Drawing.Drawing2D.InterpolationMode.Bilinear : System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = z != 1 ? System.Drawing.Drawing2D.PixelOffsetMode.Half : System.Drawing.Drawing2D.PixelOffsetMode.None;
+                    if (z != 1) g.DrawImage(f.Backdrop, new Rectangle(0, 0, s.W, s.H), seen.X, seen.Y, seen.Width, seen.Height, GraphicsUnit.Pixel, ia);
+                    else g.DrawImage(f.Backdrop, new Rectangle(0, 0, s.W, s.H), new Rectangle(0, 0, s.W, s.H), GraphicsUnit.Pixel);
+                }
+            }
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+            g.SetClip(new Rectangle(0, 0, s.W, s.H));
+            if (z != 1) { g.TranslateTransform(s.View.PanX, s.View.PanY); g.ScaleTransform(z, z); }
+            foreach (var m in s.Current.Marks) m.Draw(g, now);
+        }
+        return b;
+    }
+
+    /// <summary>A canvas painted the way the app does it: only the area each frame says changed.</summary>
+    sealed class LiveCanvas : IDisposable
+    {
+        public readonly Bitmap Bmp;
+        readonly Graphics g;
+        readonly Stage s;
+        public long Area;   // pixels repainted by the last frame
+        public LiveCanvas(Stage s) { this.s = s; Bmp = new Bitmap(s.W, s.H, PixelFormat.Format32bppPArgb); g = Graphics.FromImage(Bmp); Step(); }
+        public Rectangle Step()
+        {
+            var r = s.Frame(-1000, -1000, 0.016, Clock.Now);
+            Area = (long)r.Width * r.Height;
+            if (!r.IsEmpty) s.Paint(g, r);
+            return r;
+        }
+        public void Dispose() { g.Dispose(); Bmp.Dispose(); }
+    }
+
+    /// <summary>A sheet with 'n' settled lines scattered over it (seeded, so every run is the same).</summary>
+    static void Scatter(Stage s, int n, int seed)
+    {
+        var rnd = new Random(seed);
+        for (int i = 0; i < n; i++)
+        {
+            var m = new PenMark { Color = i % 3 == 0 ? Color.Gold : Color.Red, Width = s.InkWidth, Highlighter = i % 7 == 3, Start = -1000, Done = -1000 };
+            float x = (float)rnd.NextDouble() * s.W, y = (float)rnd.NextDouble() * s.H;
+            for (int k = 0; k < 12; k++) { x += (float)(rnd.NextDouble() - 0.5) * 30 + 4; y += (float)(rnd.NextDouble() - 0.5) * 30; m.Add(new PointF(x, y)); }
+            s.Current.Marks.Add(m);
+        }
+    }
+
+    /// <summary>A stage of w x h with the pointer hidden (its sprite is not what these tests look at).</summary>
+    static Stage Canvas(int w, int h, string board)
+    {
+        var s = new Stage { VanishAfter = 0.05 };
+        s.RefH = h;
+        s.Resize(w, h);
+        if (board != null) s.SetBoard(board);
+        s.Look.Hidden = true;
+        return s;
+    }
+
+    /// <summary>The zig-zag a test line follows: point i of n.</summary>
+    static PointF Zig(Stage s, int i, int n)
+    {
+        return new PointF(s.W * (0.1f + 0.8f * i / n), s.H * (0.5f + 0.3f * (float)Math.Sin(i * 0.45)) + (i % 2) * 9);
+    }
+
+    static void DrawFast()
+    {
+        Console.WriteLine("\nVẽ nhanh (YC-045, YC-044): chỉ vẽ lại phần đổi, hình y hệt");
+
+        Run("YC-045 PenMark.TailBounds: thêm một điểm chỉ đổi điểm ảnh trong khung đuôi (bút thường và bút tô sáng)", () =>
+        {
+            foreach (bool hl in new[] { false, true })
+            {
+                var line = new PenMark { Color = Color.Red, Width = 6, Highlighter = hl, Done = 0 };
+                var rnd = new Random(11);
+                PointF p = new PointF(60, 150);
+                Func<Bitmap> draw = () =>
+                {
+                    var b = new Bitmap(420, 300, PixelFormat.Format32bppPArgb);
+                    using (var g = Graphics.FromImage(b))
+                    {
+                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                        line.Draw(g, 0);
+                    }
+                    return b;
+                };
+                line.Add(p);
+                for (int i = 1; i < 50; i++)
+                {
+                    var tailBefore = line.TailBounds(2);
+                    using (var before = draw())
+                    {
+                        // sharp turns and uneven steps: where a spline bulges most
+                        p = new PointF(p.X + 2 + (float)rnd.NextDouble() * 12, (float)(150 + (rnd.NextDouble() - 0.5) * 200));
+                        line.Add(p);
+                        var tail = RectangleF.Union(tailBefore, line.TailBounds(3));
+                        using (var after = draw())
+                        {
+                            int[] a = Pixels(before), c = Pixels(after);
+                            for (int k = 0; k < a.Length; k++)
+                                if (a[k] != c[k] && !tail.Contains(k % 420 + 0.5f, k / 420 + 0.5f))
+                                    throw new Exception((hl ? "bút tô sáng" : "bút") + ", điểm " + i + ": điểm ảnh (" + k % 420 + ", " + k / 420 + ") đổi mà nằm ngoài khung đuôi " + tail);
+                        }
+                    }
+                }
+                Check(line.TailBounds(3).Width < line.Bounds.Width / 3, "khung đuôi nhỏ hơn hẳn khung cả nét");
+            }
+        });
+
+        Run("YC-045 nét đang vẽ: vẽ lại từng khung chỉ phần đổi = vẽ lại toàn màn (màn trong suốt, bảng xanh, vở ô li phóng 2×)", () =>
+        {
+            foreach (var board in new[] { null, "green", "oli" })
+            {
+                var s = Canvas(640, 360, board);
+                Scatter(s, 30, 5);
+                if (board == "oli") { s.View.ZoomAt(new PointF(320, 180), 2f); s.View.PanBy(-30, 20); }
+                using (var live = new LiveCanvas(s))
+                {
+                    s.BeginStroke(s.ToPage(Zig(s, 0, 50)), board == "oli");
+                    for (int i = 1; i <= 50; i++)
+                    {
+                        s.ExtendStroke(s.ToPage(Zig(s, i, 50)));
+                        live.Step();
+                        if (i == 25)
+                            using (var want = Reference(s, Clock.Now)) { var d = Unlike(want, live.Bmp); if (d != null) throw new Exception((board ?? "màn") + ", giữa nét: " + d); }
+                    }
+                    s.EndAll();
+                    live.Step();
+                    using (var want = Reference(s, Clock.Now)) { var d = Unlike(want, live.Bmp); if (d != null) throw new Exception((board ?? "màn") + ", hết nét: " + d); }
+                }
+            }
+        });
+
+        Run("YC-045 vùng vẽ lại mỗi khung khi viết một nét dài ở 1080p ≤ 2 % màn (không tính viên phấn)", () =>
+        {
+            var s = Canvas(1920, 1080, null);
+            using (var live = new LiveCanvas(s))
+            {
+                s.BeginStroke(Zig(s, 0, 240), false);
+                live.Step();
+                long most = 0;
+                for (int i = 1; i <= 240; i++) { s.ExtendStroke(Zig(s, i, 240)); live.Step(); most = Math.Max(most, live.Area); }
+                s.EndAll();
+                Check(most <= 1920 * 1080 / 50, "khung lớn nhất " + (100.0 * most / (1920 * 1080)).ToString("0.00") + " % màn");
+            }
+        });
+
+        Run("YC-045 đo: 1080p, 200 nét sẵn, nét 240 lần rê: khung cuối nét không chậm hơn khung đầu (≤ 2,5 lần)", () =>
+        {
+            var s = Canvas(1920, 1080, null);
+            s.Look.Hidden = false;
+            Scatter(s, 200, 7);
+            var times = new List<double>();
+            using (var live = new LiveCanvas(s))
+            using (var g = Graphics.FromImage(live.Bmp))
+            {
+                s.BeginStroke(Zig(s, 0, 240), false);
+                var sw = new System.Diagnostics.Stopwatch();
+                for (int i = 1; i <= 240; i++)
+                {
+                    var p = Zig(s, i, 240);
+                    sw.Restart();
+                    s.ExtendStroke(p);
+                    var r = s.Frame(p.X, p.Y, 0.008, Clock.Now);
+                    if (!r.IsEmpty) s.Paint(g, r);
+                    times.Add(sw.Elapsed.TotalMilliseconds);
+                }
+                s.EndAll();
+            }
+            double first = times.Take(24).Average(), last = times.Skip(216).Average();
+            Console.WriteLine("         khung đầu nét " + first.ToString("0.00") + " ms, cuối nét " + last.ToString("0.00") + " ms");
+            Check(last <= Math.Max(2.5 * first, first + 2), "cuối nét " + last.ToString("0.00") + " ms, đầu nét " + first.ToString("0.00") + " ms");
+        });
     }
 }
 
