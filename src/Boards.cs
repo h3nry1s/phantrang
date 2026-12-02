@@ -524,6 +524,30 @@ namespace PhanTrang
             return h;
         }
 
+        /// <summary>
+        /// The mouse points since the last frame while the left button is held (YC-046), oldest first: each goes to the
+        /// board where the press began (<paramref name="drag"/>, with whether it is the newest), until one leaves that
+        /// monitor (the line ends there, as with <see cref="LeftOff"/>). The mouse hook sees points before Windows keeps
+        /// the pointer on the desktop: a point on no monitor at all ('onDesktop' false) is brought back to the edge of the
+        /// board's own monitor, so a line drawn along the screen's edge goes on. Returns the board whose press just ended, or null.
+        /// </summary>
+        public MonitorBoard FollowMoves(POINT[] pts, int count, Func<int, int, bool> onDesktop, Action<MonitorBoard, POINT, bool> drag)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var h = Held;
+                if (h == null) return null;
+                var q = pts[i];
+                var m = h.Monitor;
+                if (m.Width > 0 && !m.Contains(q.X, q.Y) && onDesktop != null && !onDesktop(q.X, q.Y))
+                    q = new POINT(Math.Max(m.Left, Math.Min(m.Right - 1, q.X)), Math.Max(m.Top, Math.Min(m.Bottom - 1, q.Y)));
+                var ended = LeftOff(q.X, q.Y);
+                if (ended != null) return ended;
+                drag(h, q, i == count - 1);
+            }
+            return null;
+        }
+
         /// <summary>The left button went up: the press ends on its board. Returns that board (null when none was held).</summary>
         public MonitorBoard Release()
         {

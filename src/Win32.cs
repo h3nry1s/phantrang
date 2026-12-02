@@ -167,6 +167,9 @@ namespace PhanTrang
         [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint x, out uint y);
 
         /// <summary>The monitor at (x, y), or the nearest one.</summary>
+        /// <summary>Whether a desktop point lies on some monitor (the mouse hook may see points past the desktop's edge).</summary>
+        public static bool OnAnyScreen(int x, int y) { return MonitorFromPoint(new POINT(x, y), 0 /* null */) != IntPtr.Zero; }
+
         public static ScreenInfo ScreenAt(int x, int y)
         {
             return Describe(MonitorFromPoint(new POINT(x, y), 2 /* nearest */));

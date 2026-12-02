@@ -18,6 +18,70 @@ namespace PhanTrang
         /// was the sideways wheel, and whether Ctrl / Shift were held.</summary>
         public int Delta;
         public bool Sideways, Ctrl, Shift;
+        /// <summary>The number of the left press this event belongs to (its points in <see cref="ClickGate.Moves"/> carry it).</summary>
+        public int Press;
+    }
+
+    /// <summary>
+    /// Every mouse point while a press of the left button is held (YC-046): the gate's thread puts each one in, the UI
+    /// thread takes them all at the next frame, so a quick «e» or «o» keeps its curve however slow the frame was
+    /// (before, only one point per frame was drawn). A fixed ring: no lock, nothing allocated per point; when it is
+    /// full the oldest points give way to the newest. Each point carries the number of its press, so points left from an
+    /// earlier press are never drawn into the next line. One writer (the gate's thread), one reader (the UI thread).
+    /// </summary>
+    public sealed class MoveQueue
+    {
+        public const int Size = 256;
+        const int Mask = Size - 1;
+        readonly long[] slots = new long[Size];
+        readonly long[] seen = new long[Size];   // the reader's copy (nothing allocated while taking)
+        long written;                            // moved on by the gate's thread only
+        long read;                               // the UI thread's only
+        /// <summary>Points that gave way because the ring was full (for the self-tests).</summary>
+        public long Dropped { get; private set; }
+
+        static long Pack(int press, int x, int y)
+        {
+            x = Math.Max(short.MinValue, Math.Min(short.MaxValue, x));
+            y = Math.Max(short.MinValue, Math.Min(short.MaxValue, y));
+            return ((long)(uint)press << 32) | ((long)(ushort)(short)x << 16) | (long)(ushort)(short)y;
+        }
+
+        /// <summary>The gate's thread: one more point of press 'press'.</summary>
+        public void Put(int press, POINT p)
+        {
+            long w = Interlocked.Read(ref written);
+            Interlocked.Exchange(ref slots[w & Mask], Pack(press, p.X, p.Y));
+            Interlocked.Exchange(ref written, w + 1);
+        }
+
+        /// <summary>
+        /// The UI thread: takes every point put in since the last time into 'into' (at least <see cref="Size"/> long),
+        /// oldest first, keeping only those of press 'press'. Returns how many.
+        /// </summary>
+        public int Take(int press, POINT[] into)
+        {
+            long w = Interlocked.Read(ref written);
+            long from = Math.Max(read, w - Size);
+            if (from > read) Dropped += from - read;
+            int n = 0;
+            for (long i = from; i < w; i++) seen[n++] = Interlocked.Read(ref slots[i & Mask]);
+            // a slot the writer reached again while it was being read may hold a newer point: those few are left out
+            long safe = Math.Max(from, Interlocked.Read(ref written) - Size);
+            if (safe > from) Dropped += safe - from;
+            read = w;
+            int kept = 0;
+            for (int i = (int)(safe - from); i < n; i++)
+            {
+                long v = seen[i];
+                if ((int)(v >> 32) != press) continue;
+                into[kept++] = new POINT((short)(ushort)(v >> 16), (short)(ushort)v);
+            }
+            return kept;
+        }
+
+        /// <summary>The UI thread: forgets whatever is waiting (no press is held).</summary>
+        public void Skip() { read = Interlocked.Read(ref written); }
     }
 
     /// <summary>
@@ -56,6 +120,9 @@ namespace PhanTrang
         /// <summary>The screen is frozen (a still picture covers it): the bypass key no longer lets presses or the wheel through to what is hidden below.</summary>
         public volatile bool NoBypass;
         public Action<GateEvent> Report;
+        /// <summary>The points of the held left press, between two frames (YC-046).</summary>
+        public readonly MoveQueue Moves = new MoveQueue();
+        int press;                       // the number of the last left press kept (the gate's thread only)
         volatile GateArea[] areas = { new GateArea(new RECT(), true, true) };   // replaced whole, so the hook thread always reads a complete list
 
         /// <summary>
@@ -179,7 +246,7 @@ namespace PhanTrang
         {
             var r = Report;
             if (r == null) return;
-            try { r(new GateEvent { Kind = kind, Button = button, At = at }); }
+            try { r(new GateEvent { Kind = kind, Button = button, At = at, Press = press }); }
             catch (Exception) { }   // the UI may be shutting down; never let that take the hook thread with it
         }
 
@@ -211,7 +278,9 @@ namespace PhanTrang
 
             if (msg == Win32.Wm.MouseMove)
             {
-                // a press we kept keeps its moves, even off the board, so the app can end that line at once
+                // a press we kept keeps its moves, even off the board, so the app can end that line at once;
+                // every point of a held left press waits for the next frame, not only the last one (YC-046)
+                if (owner[0] == 1) Moves.Put(press, pt);
                 if (Capturing && (Owns(pt.X, pt.Y) || owner[0] == 1 || owner[1] == 1)) Send(GateKind.Move, -1, pt);
             }
             else if (button >= 0 && down)
@@ -224,6 +293,7 @@ namespace PhanTrang
                     if (!bypass && !InHole(pt))
                     {
                         owner[button] = 1;
+                        if (button == 0) press++;
                         Send(GateKind.Down, button, pt);
                         return true;
                     }

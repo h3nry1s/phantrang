@@ -50,6 +50,8 @@ namespace PhanTrang
         double lastFrame, lastMoved, lastZoneScan = -1, lastRaise, quietUntil, lastGateCheck;
         int lastX = int.MinValue, lastY;
         int movePosted, gateRestarts;
+        int heldPress;                                 // the number of the left press held now (its points in gate.Moves)
+        readonly POINT[] moved = new POINT[MoveQueue.Size];
         double lastGateLog = -1000;
         RECT[] shellZones = new RECT[0], ownZones = new RECT[0];
         RECT work;
@@ -421,7 +423,7 @@ namespace PhanTrang
                     if (Interlocked.Exchange(ref movePosted, 1) == 0)
                         Post(() => { Interlocked.Exchange(ref movePosted, 0); if (on && Now - lastFrame >= 1 / 144.0) Frame(); });
                     break;
-                case GateKind.Down: Post(() => Pressed(e.Button, e.At)); break;
+                case GateKind.Down: Post(() => { if (e.Button == 0) heldPress = e.Press; Pressed(e.Button, e.At); }); break;
                 case GateKind.Up: Post(() => Released(e.Button)); break;
                 case GateKind.BypassDown: Post(() => BypassPressed(e.At)); break;
                 case GateKind.BypassUp: Post(() => { foreach (var b in boards.All) b.Stage.Look.Held = false; quietUntil = Now + 1; }); break;
@@ -693,6 +695,7 @@ namespace PhanTrang
 
         void Released(int button)
         {
+            if (button == 0 && on) FollowMoves();   // the last points before the release still belong to the line
             holdGuard.Released(button);
             if (button == 0) foreach (var b in boards.All) { b.Bar.EndDrag(); b.PinchHold = false; }
             if (button == 0) { var ended = boards.Release(); if (ended != null) ended.Bar.Rebuild(); }
@@ -733,6 +736,31 @@ namespace PhanTrang
             }
             if (b.DragTo(b.ToLayer(p), ShiftDown, snap)) CountGesture("zoom.pan");
         }
+
+        /// <summary>
+        /// Every mouse point since the last frame while the left button is held (YC-046), each on the board where the
+        /// press began, so a quick curve keeps its shape however long the frame took. The pens and the eraser take every
+        /// point; the other tools (shapes, the hand, a picture) only need the newest. A line leaving its monitor ends
+        /// there. Returns how many points were taken (0: the frame uses the pointer's place, as before) and the board
+        /// whose press ended, if any.
+        /// </summary>
+        int FollowMoves(out MonitorBoard ended)
+        {
+            ended = null;
+            if (boards.Held == null) { gate.Moves.Skip(); return 0; }
+            int n = gate.Moves.Take(heldPress, moved);
+            if (n == 0) return 0;
+            ended = boards.FollowMoves(moved, n, Win32.OnAnyScreen, (b, q, newest) =>
+            {
+                if (b.PinchHold) return;
+                string tool = b.Tools.Tool;
+                if (newest || tool == "draw" || tool == "hl" || tool == "vanish" || tool == "eraser") Dragged(b, q);
+            });
+            if (ended != null) { ended.Stage.Look.Held = false; ended.Bar.Rebuild(); }
+            return n;
+        }
+
+        void FollowMoves() { MonitorBoard ended; FollowMoves(out ended); }
 
         // ---- frames ----
 
@@ -949,8 +977,13 @@ namespace PhanTrang
             // off every board the mouse is the ordinary Windows mouse; a line held across its monitor's edge ends there
             var under = boards.At(p.X, p.Y);
             bool offBoard = under == null;
-            var ended = boards.LeftOff(p.X, p.Y);
-            if (ended != null) { ended.Stage.Look.Held = false; ended.Bar.Rebuild(); }
+            MonitorBoard ended;
+            int followed = FollowMoves(out ended);   // every point since the last frame (YC-046)
+            if (ended == null)
+            {
+                ended = boards.LeftOff(p.X, p.Y);
+                if (ended != null) { ended.Stage.Look.Held = false; ended.Bar.Rebuild(); }
+            }
             var cur = under ?? Main;   // whose tools decide the pointer
 
             FollowPanel(p);
@@ -995,7 +1028,7 @@ namespace PhanTrang
             UpdateTouch(bypass, overZone, cur);
 
             var held = boards.Held;
-            if (held != null && !held.PinchHold) Dragged(held, p);
+            if (held != null && !held.PinchHold && followed == 0) Dragged(held, p);   // no point waiting: where the pointer is
             foreach (var b in boards.All)
             {
                 var at = b.ToLayer(p);

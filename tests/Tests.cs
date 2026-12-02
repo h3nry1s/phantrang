@@ -4402,10 +4402,150 @@ static class T
             Check(!text.Contains("Màn hình không có thanh dùng chuột bình thường") && !text.Contains("Hai màn hình"), "bỏ chữ cũ");
         });
         PanFast();
+        Smooth();
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
         return fail == 0 ? 0 : 1;
+    }
+
+    // ---------------- YC-046 / YC-050 / YC-049: every mouse point, a calm frame rate, memory given back ----------------
+
+    static void Smooth()
+    {
+        Console.WriteLine("\nViết nhanh không gãy nét (YC-046)");
+        var screen = new ScreenInfo { Bounds = new RECT(0, 0, 1920, 1080), Work = new RECT(0, 0, 1920, 1040), Scale = 1 };
+        var right = new ScreenInfo { Bounds = new RECT(1920, 0, 3200, 800), Work = new RECT(1920, 0, 3200, 800), Scale = 1 };
+        Func<double, POINT> circle = a => new POINT((int)Math.Round(960 + 200 * Math.Cos(a)), (int)Math.Round(540 + 200 * Math.Sin(a)));
+        // the app's own steps (TeacherApp.Pressed, then Frame / Released → FollowMoves) on boards without windows
+        Func<BoardSet, POINT, MonitorBoard> press = (set, p) =>
+        {
+            var b = set.At(p.X, p.Y);
+            var sc = b.ToLayer(p);
+            set.BeginPress(b, sc);
+            b.PressTool(sc);
+            return b;
+        };
+        var buf = new POINT[MoveQueue.Size];
+        Func<BoardSet, ClickGate, int, MonitorBoard> frame = (set, gate, id) =>
+        {
+            int n = gate.Moves.Take(id, buf);
+            return set.FollowMoves(buf, n, (x, y) => screen.Bounds.Contains(x, y) || right.Bounds.Contains(x, y), (b, q, newest) => b.DragTo(b.ToLayer(q), false, null));
+        };
+
+        Run("YC-046 100 điểm vòng tròn trong một khung → nét có ≥ 95 điểm, cách vòng tròn ≤ 1 px", () =>
+        {
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, CaptureArea = screen.Bounds, BypassProbe = () => false, Report = e => seen.Add(e) };
+            var set = new BoardSet(() => MonitorBoard.Bare(new ToolState { Tool = "draw" }));
+            set.Arrange(new[] { screen }, true, screen);
+            var start = circle(0);
+            Check(gate.Decide(Win32.Wm.LButtonDown, false, start), "nhấn giữ lại");
+            int id = seen.Last().Press;
+            var b = press(set, start);
+            for (int i = 1; i <= 100; i++) gate.Decide(Win32.Wm.MouseMove, false, circle(i * 2 * Math.PI / 100));
+            Check(frame(set, gate, id) == null, "nét không bị cắt");
+            var pen = b.Stage.Current.Marks.OfType<PenMark>().Single();
+            Check(pen.Pts.Count >= 95, "nét có " + pen.Pts.Count + " điểm (trước YC-046: một điểm mỗi khung)");
+            double worst = pen.Pts.Max(q => Math.Abs(Math.Sqrt((q.X - 960) * (q.X - 960) + (q.Y - 540) * (q.Y - 540)) - 200));
+            Check(worst <= 1, "xa vòng tròn nhất " + worst.ToString("0.00") + " px");
+            gate.Decide(Win32.Wm.LButtonUp, false, start);
+            Eq(0, gate.Moves.Take(id, buf), "đã lấy hết");
+        });
+
+        Run("YC-046 hàng đợi: tràn thì giữ điểm mới nhất, không ném lỗi; điểm của lần nhấn cũ không vào nét mới", () =>
+        {
+            var q = new MoveQueue();
+            for (int i = 0; i < 300; i++) q.Put(7, new POINT(i, -i));
+            int n = q.Take(7, buf);
+            Eq(MoveQueue.Size, n, "giữ đủ một vòng");
+            Eq(299, buf[n - 1].X, "điểm cuối là điểm mới nhất");
+            Eq(-299, buf[n - 1].Y, "toạ độ âm giữ nguyên");
+            Eq(300 - MoveQueue.Size, buf[0].X, "bỏ những điểm cũ nhất");
+            Eq(300L - MoveQueue.Size, q.Dropped, "đếm điểm bỏ");
+            q.Put(7, new POINT(1, 1)); q.Put(8, new POINT(2, 2));
+            n = q.Take(8, buf);
+            Check(n == 1 && buf[0].X == 2, "chỉ điểm của lần nhấn đang giữ");
+            q.Put(8, new POINT(3, 3)); q.Skip();
+            Eq(0, q.Take(8, buf), "Skip: bỏ điểm đang chờ");
+            q.Put(9, new POINT(-32768, 32767));
+            n = q.Take(9, buf);
+            Check(n == 1 && buf[0].X == -32768 && buf[0].Y == 32767, "biên toạ độ");
+        });
+
+        Run("YC-046 cổng chuột: chỉ ghi điểm khi giữ nút trái đã giữ lại (không khi nhấn xuyên, không khi chưa nhấn)", () =>
+        {
+            var seen = new List<GateEvent>();
+            bool alt = false;
+            var gate = new ClickGate { Capturing = true, CaptureArea = screen.Bounds, BypassProbe = () => alt, Report = e => seen.Add(e) };
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(10, 10));
+            Eq(0, gate.Moves.Take(seen.Count > 0 ? seen.Last().Press : 0, buf), "chưa nhấn: không ghi");
+            alt = true;
+            Check(!gate.Decide(Win32.Wm.LButtonDown, false, new POINT(20, 20)), "nhấn xuyên (Alt)");
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(30, 30));
+            gate.Decide(Win32.Wm.LButtonUp, false, new POINT(30, 30));
+            Eq(0, gate.Moves.Take(seen.Last().Press, buf), "nhấn xuyên: không ghi");
+            alt = false;
+            gate.Decide(Win32.Wm.RButtonDown, false, new POINT(20, 20));
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(40, 40));
+            gate.Decide(Win32.Wm.RButtonUp, false, new POINT(40, 40));
+            Eq(0, gate.Moves.Take(seen.Last().Press, buf), "nút phải: không ghi");
+            gate.Decide(Win32.Wm.LButtonDown, false, new POINT(50, 50));
+            int id = seen.Last().Press;
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(60, 60));
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(2500, 60));   // off the board: still the press's
+            gate.Decide(Win32.Wm.LButtonUp, false, new POINT(2500, 60));
+            gate.Decide(Win32.Wm.MouseMove, false, new POINT(70, 70));
+            Eq(2, gate.Moves.Take(id, buf), "nhấn giữ: hai điểm, kể cả ra ngoài bảng; sau khi buông không ghi");
+        });
+
+        Run("YC-046 hai màn: điểm đi vào bảng nơi nhấn; sang màn kia thì nét dừng ở đó; ra ngoài mép màn hình thì men theo mép", () =>
+        {
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, BypassProbe = () => false, Report = e => seen.Add(e) };
+            var set = new BoardSet(() => MonitorBoard.Bare(new ToolState { Tool = "draw" }));
+            set.Arrange(new[] { screen, right }, true, screen);
+            gate.CaptureAreas = BoardSet.CapturePlan(set.All);
+            var b2 = set.At(2000, 100);
+            gate.Decide(Win32.Wm.LButtonDown, false, new POINT(2000, 100));
+            int id = seen.Last().Press;
+            press(set, new POINT(2000, 100));
+            foreach (var p in new[] { new POINT(2050, 120), new POINT(2100, 140), new POINT(2150, 900), new POINT(2200, 160), new POINT(1800, 160), new POINT(1700, 170) })
+                gate.Decide(Win32.Wm.MouseMove, false, p);
+            var ended = frame(set, gate, id);
+            Check(ended == b2, "nét kết thúc khi sang màn 1");
+            Check(set.Held == null, "không còn giữ");
+            var pen = b2.Stage.Current.Marks.OfType<PenMark>().Single();
+            Check(pen.Pts.Any(q => q.Y == 799), "điểm dưới mép màn 2 (ngoài màn hình) men theo mép: " + string.Join(" ", pen.Pts.Select(q => q.X + "," + q.Y)));
+            Check(pen.Pts.Last().X == 280, "điểm cuối là điểm trước khi rời màn 2");
+            Eq(0, set.At(100, 100).Stage.Current.Marks.Count, "màn 1 không có nét");
+        });
+
+        Run("YC-046 64 điểm một khung ≤ 1 ms (lấy hàng đợi + thêm vào nét, 1080p)", () =>
+        {
+            var gate = new ClickGate { Capturing = true, CaptureArea = screen.Bounds, BypassProbe = () => false, Report = e => { } };
+            var set = new BoardSet(() => MonitorBoard.Bare(new ToolState { Tool = "draw" }));
+            set.Arrange(new[] { screen }, true, screen);
+            var times = new List<double>();
+            for (int round = 0; round < 20; round++)
+            {
+                gate.Decide(Win32.Wm.LButtonDown, false, circle(0));
+                var b = press(set, circle(0));
+                for (int f = 0; f < 5; f++)
+                {
+                    for (int i = 0; i < 64; i++) gate.Moves.Put(round + 1, circle((f * 64 + i) * 0.02));
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    frame(set, gate, round + 1);
+                    times.Add(sw.Elapsed.TotalMilliseconds);
+                }
+                gate.Decide(Win32.Wm.LButtonUp, false, circle(0));
+                set.Release();
+            }
+            times.Sort();
+            double median = times[times.Count / 2];
+            Console.WriteLine("         64 điểm: trung vị " + median.ToString("0.000") + " ms, chậm nhất " + times.Last().ToString("0.000") + " ms");
+            Check(median <= 1, "trung vị " + median.ToString("0.000") + " ms");
+        });
     }
 
     // ---------------- YC-045 / YC-044: drawing fast, looking exactly the same ----------------
