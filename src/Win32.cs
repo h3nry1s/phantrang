@@ -167,7 +167,11 @@ namespace PhanTrang
         /// <summary>The monitor at (x, y), or the nearest one.</summary>
         public static ScreenInfo ScreenAt(int x, int y)
         {
-            IntPtr handle = MonitorFromPoint(new POINT(x, y), 2 /* nearest */);
+            return Describe(MonitorFromPoint(new POINT(x, y), 2 /* nearest */));
+        }
+
+        static ScreenInfo Describe(IntPtr handle)
+        {
             var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
             GetMonitorInfo(handle, ref mi);
             var s = new ScreenInfo { Bounds = mi.rcMonitor, Work = mi.rcWork, Scale = 1 };
@@ -179,6 +183,30 @@ namespace PhanTrang
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }
             return s;
+        }
+
+        delegate bool MonitorVisitor(IntPtr monitor, IntPtr hdc, IntPtr rect, IntPtr data);
+        [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorVisitor visit, IntPtr data);
+
+        /// <summary>
+        /// Every monitor Windows shows the desktop on now (EnumDisplayMonitors), in the order of
+        /// <see cref="BoardSet.Order"/> (the main one first). Never empty: without an answer, the monitor at (0, 0).
+        /// </summary>
+        public static System.Collections.Generic.List<ScreenInfo> Screens()
+        {
+            var handles = new System.Collections.Generic.List<IntPtr>();
+            MonitorVisitor visit = (m, hdc, r, d) => { handles.Add(m); return true; };
+            try { EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, visit, IntPtr.Zero); }
+            catch (EntryPointNotFoundException) { }
+            GC.KeepAlive(visit);
+            var list = new System.Collections.Generic.List<ScreenInfo>();
+            foreach (var h in handles)
+            {
+                var s = Describe(h);
+                if (s.Bounds.Width > 0 && s.Bounds.Height > 0) list.Add(s);
+            }
+            if (list.Count == 0) list.Add(ScreenAt(0, 0));
+            return BoardSet.Order(list);
         }
 
         /// <summary>The monitor the mouse is on.</summary>

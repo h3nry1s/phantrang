@@ -278,6 +278,13 @@ namespace PhanTrang
         public static string ToolbarScreen { get { return Text("toolbarScreen", ""); } set { Put("toolbarScreen", value ?? "", false); } }
 
         /// <summary>
+        /// Boards and toolbars over several monitors: each (every monitor has its own board and tools) | one (the board
+        /// on the toolbar's monitor only, as before). Stays «one» until every monitor has its own toolbar (YC-040).
+        /// </summary>
+        public static string ToolbarScreens { get { return OneOf("toolbarScreens", "one", new[] { "each", "one" }); } set { Put("toolbarScreens", value); } }
+        public static bool EachScreen { get { return ToolbarScreens == "each"; } }
+
+        /// <summary>
         /// The «Lớp học» panel (YC-031): open, or folded into its slim tab (the default, so nothing covers the slide until
         /// the teacher asks), and the side of the screen it docks at (left | right). Written without announcing: the app
         /// redraws the panel itself. No row in Cài đặt yet.

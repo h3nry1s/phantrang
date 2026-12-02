@@ -21,6 +21,18 @@ namespace PhanTrang
     }
 
     /// <summary>
+    /// One monitor where the <see cref="ClickGate"/> keeps presses: its area (empty = the whole desktop), whether
+    /// Ctrl + wheel zooms there and the plain wheel moves the page there, and whether the bypass key is off there
+    /// (a frozen screen hides what is below).
+    /// </summary>
+    public struct GateArea
+    {
+        public RECT Bounds;
+        public bool Zooms, Pans, NoBypass;
+        public GateArea(RECT bounds, bool zooms, bool pans, bool noBypass = false) { Bounds = bounds; Zooms = zooms; Pans = pans; NoBypass = noBypass; }
+    }
+
+    /// <summary>
     /// Decides, for every mouse click on the whole desktop, whether it belongs to Phấn Trắng (kept, and reported as
     /// Down/Up) or to the program underneath (let through). Clicks are let through over "holes" (our own windows,
     /// the taskbar) and while the bypass key is held. Runs a WH_MOUSE_LL hook on a dedicated thread so a busy UI
@@ -44,13 +56,41 @@ namespace PhanTrang
         /// <summary>The screen is frozen (a still picture covers it): the bypass key no longer lets presses or the wheel through to what is hidden below.</summary>
         public volatile bool NoBypass;
         public Action<GateEvent> Report;
-        volatile RECT[] area = { new RECT() };   // a one-item array, so the hook thread always reads a whole RECT
+        volatile GateArea[] areas = { new GateArea(new RECT(), true, true) };   // replaced whole, so the hook thread always reads a complete list
 
         /// <summary>
         /// The monitor the board is on, in desktop pixels. Outside it the mouse is the ordinary Windows mouse:
         /// presses go through and moves are not reported. An empty area means the whole desktop.
+        /// Setting it makes it the only capture area, with the wheel allowed as <see cref="WheelZooms"/> and <see cref="WheelPans"/> say.
         /// </summary>
-        public RECT CaptureArea { get { return area[0]; } set { area = new[] { value }; } }
+        public RECT CaptureArea
+        {
+            get { var a = areas; return a.Length > 0 ? a[0].Bounds : new RECT(); }
+            set { areas = new[] { new GateArea(value, true, true) }; }
+        }
+
+        /// <summary>
+        /// The monitors where presses are kept (one per board not in Chuột mode, see <see cref="BoardSet.CapturePlan"/>),
+        /// each with what the wheel may do there. No area, or one empty area, means the whole desktop.
+        /// </summary>
+        public GateArea[] CaptureAreas
+        {
+            get { return (GateArea[])areas.Clone(); }
+            set { areas = value == null ? new GateArea[0] : (GateArea[])value.Clone(); }
+        }
+
+        /// <summary>The capture area holding (x, y); false when the point is outside every one.</summary>
+        bool AreaAt(int x, int y, out GateArea found)
+        {
+            var list = areas;
+            if (list.Length == 0) { found = new GateArea(new RECT(), true, true); return true; }
+            foreach (var a in list)
+                if (BoardScreen.Owns(a.Bounds, x, y)) { found = a; return true; }
+            found = new GateArea();
+            return false;
+        }
+
+        bool Owns(int x, int y) { GateArea a; return AreaAt(x, y, out a); }
 
         readonly LowLevelProc callback;    // kept in a field: the delegate must outlive the hook
         Thread worker;
@@ -172,14 +212,15 @@ namespace PhanTrang
             if (msg == Win32.Wm.MouseMove)
             {
                 // a press we kept keeps its moves, even off the board, so the app can end that line at once
-                if (Capturing && (BoardScreen.Owns(CaptureArea, pt.X, pt.Y) || owner[0] == 1 || owner[1] == 1)) Send(GateKind.Move, -1, pt);
+                if (Capturing && (Owns(pt.X, pt.Y) || owner[0] == 1 || owner[1] == 1)) Send(GateKind.Move, -1, pt);
             }
             else if (button >= 0 && down)
             {
                 // off the board's monitor the mouse is the ordinary Windows mouse
-                if (Capturing && !injected && BoardScreen.Owns(CaptureArea, pt.X, pt.Y))
+                GateArea here;
+                if (Capturing && !injected && AreaAt(pt.X, pt.Y, out here))
                 {
-                    bool bypass = !NoBypass && BypassHeld;
+                    bool bypass = !NoBypass && !here.NoBypass && BypassHeld;
                     if (!bypass && !InHole(pt))
                     {
                         owner[button] = 1;
@@ -208,9 +249,11 @@ namespace PhanTrang
         /// </summary>
         bool Wheel(bool sideways, int delta, POINT pt)
         {
-            if (!Capturing || delta == 0 || !BoardScreen.Owns(CaptureArea, pt.X, pt.Y) || InHole(pt) || (!NoBypass && BypassHeld)) return false;
+            GateArea here;
+            if (!Capturing || delta == 0 || !AreaAt(pt.X, pt.Y, out here) || InHole(pt) || (!NoBypass && !here.NoBypass && BypassHeld)) return false;
             bool ctrl = Held(Win32.Vk.Ctrl), shift = Held(Win32.Vk.Shift);
-            if (!(ctrl ? WheelZooms && !sideways : WheelPans)) return false;
+            // what the wheel may do is decided by the monitor under the mouse (each board has its own zoom)
+            if (!(ctrl ? WheelZooms && here.Zooms && !sideways : WheelPans && here.Pans)) return false;
             var r = Report;
             if (r != null)
                 try { r(new GateEvent { Kind = GateKind.Wheel, Button = -1, At = pt, Delta = delta, Sideways = sideways, Ctrl = ctrl, Shift = shift }); }

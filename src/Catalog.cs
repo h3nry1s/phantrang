@@ -244,7 +244,8 @@ namespace PhanTrang
             return Color.FromArgb((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
         }
 
-        public static Color InkColor { get { return Hex((Find(Inks, Settings.InkChoice) ?? Inks[0])[2]); } }
+        public static Color InkColor { get { return InkColorOf(Settings.InkChoice); } }
+        public static Color InkColorOf(string choice) { return Hex((Find(Inks, choice) ?? Inks[0])[2]); }
 
         /// <summary>Chalkboards: dark ink would not show on them.</summary>
         public static bool IsDarkBoard(string board) { return board == "green" || board == "black"; }
@@ -257,7 +258,8 @@ namespace PhanTrang
             return board != "none" && brightness > 225 ? Theme.Ink : c;
         }
 
-        public static double WidthFactor { get { return Third(Widths, Settings.PenWidth, 1); } }
+        public static double WidthFactor { get { return WidthFactorOf(Settings.PenWidth); } }
+        public static double WidthFactorOf(string width) { return Third(Widths, width, 1); }
 
         public static double TextSizeFraction { get { return Third(TextSizes, Settings.TextSize, 0.048); } }
 
