@@ -120,6 +120,11 @@ namespace PhanTrang
         /// <summary>The screen is frozen (a still picture covers it): the bypass key no longer lets presses or the wheel through to what is hidden below.</summary>
         public volatile bool NoBypass;
         public Action<GateEvent> Report;
+        /// <summary>
+        /// While on: every move is reported, also off the capture areas (a monitor in Chuột mode, a menu open), so the
+        /// app wakes for it at once instead of polling the mouse (YC-050). Presses there still go through as before.
+        /// </summary>
+        public volatile bool ReportAllMoves;
         /// <summary>The points of the held left press, between two frames (YC-046).</summary>
         public readonly MoveQueue Moves = new MoveQueue();
         int press;                       // the number of the last left press kept (the gate's thread only)
@@ -281,7 +286,7 @@ namespace PhanTrang
                 // a press we kept keeps its moves, even off the board, so the app can end that line at once;
                 // every point of a held left press waits for the next frame, not only the last one (YC-046)
                 if (owner[0] == 1) Moves.Put(press, pt);
-                if (Capturing && (Owns(pt.X, pt.Y) || owner[0] == 1 || owner[1] == 1)) Send(GateKind.Move, -1, pt);
+                if (ReportAllMoves || (Capturing && (Owns(pt.X, pt.Y) || owner[0] == 1 || owner[1] == 1))) Send(GateKind.Move, -1, pt);
             }
             else if (button >= 0 && down)
             {

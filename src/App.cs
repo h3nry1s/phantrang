@@ -31,7 +31,9 @@ namespace PhanTrang
         readonly RawMouse rawMouse = new RawMouse();
         readonly GeoTools geo = new GeoTools();
         readonly List<ClassCard> cards = new List<ClassCard>();
-        readonly System.Windows.Forms.Timer frames = new System.Windows.Forms.Timer();
+        readonly FrameTimer frames = new FrameTimer();       // re-armed after every frame (YC-050)
+        readonly FramePacer pacer = new FramePacer();       // at most 60 frames a second, few wake-ups when idle
+        readonly FineTimer fine = new FineTimer();          // the 1 ms Windows timer, only while busy
         public readonly Sounds Sounds = new Sounds();
 
         bool on;                                       // switched on
@@ -96,8 +98,7 @@ namespace PhanTrang
             hotKeys.Fired += id => OnShortcut((Shortcut)id);
             ApplyShortcuts();
 
-            frames.Interval = 10;
-            frames.Tick += (s, e) => Frame();
+            frames.Tick += Frame;
 
             SetUpTray();
             SystemEvents.SessionEnding += (s, e) => BlankCursor.Reset();
@@ -351,10 +352,11 @@ namespace PhanTrang
             if (tipBoard != null) { Settings.MarkHint("screens"); tipBoard.Bar.Coach(BoardSet.ScreensTip); }
             BlankCursor.Apply();
             UpdateInput();
-            Win32.timeBeginPeriod(1);
+            gate.ReportAllMoves = true;   // every move wakes a frame (YC-050), the timer only ticks for what moves by itself
             rawMouse.Start();
             lastFrame = lastMoved = lastGateCheck = lastScreenLook = Now;
-            frames.Start();
+            pacer.LastBusy = Now;
+            frames.Start(FramePacer.BusyMs);
             SetTrayIcon(true);
             quick.Hide();
             if (Main.Tools.Tool == "type") OpenTyping(Main);
@@ -369,7 +371,8 @@ namespace PhanTrang
             CloseTyping();
             on = false;
             frames.Stop();
-            Win32.timeEndPeriod(1);
+            fine.Want(false);
+            gate.ReportAllMoves = false;
             gate.Capturing = false;
             gate.Stop();
             BindEscape(false);
@@ -421,7 +424,7 @@ namespace PhanTrang
                 case GateKind.Move:
                     // many moves arrive between frames; keep at most one waiting
                     if (Interlocked.Exchange(ref movePosted, 1) == 0)
-                        Post(() => { Interlocked.Exchange(ref movePosted, 0); if (on && Now - lastFrame >= 1 / 144.0) Frame(); });
+                        Post(() => { Interlocked.Exchange(ref movePosted, 0); MoveFrame(); });
                     break;
                 case GateKind.Down: Post(() => { if (e.Button == 0) heldPress = e.Press; Pressed(e.Button, e.At); }); break;
                 case GateKind.Up: Post(() => Released(e.Button)); break;
@@ -770,7 +773,7 @@ namespace PhanTrang
         /// </summary>
         RECT[] Zones(double now, bool frozen)
         {
-            if (now - lastZoneScan > 0.1)
+            if (now - lastZoneScan > pacer.ScanEvery(now))
             {
                 lastZoneScan = now;
                 var own = new List<RECT>();
@@ -951,7 +954,11 @@ namespace PhanTrang
             double now = Now, dt = now - lastFrame;
             lastFrame = now;
             var p = Win32.CursorPos();
-            if (p.X != lastX || p.Y != lastY) { lastX = p.X; lastY = p.Y; lastMoved = now; }
+            if (p.X != lastX || p.Y != lastY)
+            {
+                lastX = p.X; lastY = p.Y; lastMoved = now;
+                if (pacer.Idle(now)) lastZoneScan = -1;   // waking up: the menus opened meanwhile are looked for at once
+            }
             WatchGate(now);
             CheckStuckButtons(now);
             if (!on) return;
@@ -1037,10 +1044,28 @@ namespace PhanTrang
 
             if (now - lastRaise > 1) { lastRaise = now; Restack(); }
 
-            // fast frames while something moves, slow ones while idle
+            // fast frames while something moves, slower ones while it settles, few when idle (YC-050); the timer is set
+            // again from this frame, so its next tick never comes sooner than a frame's gap
             bool busy = now - lastMoved < 0.5 || boards.All.Any(b => b.Stage.IsSettling || b.Stage.Look.Held || b.LeftHeld) || barMoving || now < quietUntil;
-            int interval = busy ? 10 : 50;
-            if (frames.Interval != interval) frames.Interval = interval;
+            pacer.Drawn(now, busy);
+            fine.Want(pacer.WantsFineTimer(now));
+            bool caret = boards.All.Any(b => b.Stage.Typing);   // the caret blinks on time
+            double due = double.PositiveInfinity;               // a bar to hide after its moment
+            foreach (var b in boards.All) if (b.ShowBarUntil > now && b.ShowBarUntil < due) due = b.ShowBarUntil;
+            frames.Start(pacer.Interval(now, caret, due));
+        }
+
+        /// <summary>A mouse move: a frame at once, or at the end of the frame gap (≤ 60 a second, YC-050).</summary>
+        void MoveFrame()
+        {
+            if (!on) return;
+            double now = Now;
+            if (pacer.MoveDue(now)) Frame();
+            else
+            {
+                int wait = pacer.WaitMs(now);
+                if (frames.Interval == 0 || wait < frames.Interval) frames.Start(wait);
+            }
         }
 
         /// <summary>

@@ -4403,6 +4403,7 @@ static class T
         });
         PanFast();
         Smooth();
+        PaceTests();
         try { Directory.Delete(Tmp, true); } catch { }
         Console.WriteLine("\n" + pass + " đạt, " + fail + " lỗi");
         foreach (var f in failures) Console.WriteLine("  - " + f);
@@ -4545,6 +4546,117 @@ static class T
             double median = times[times.Count / 2];
             Console.WriteLine("         64 điểm: trung vị " + median.ToString("0.000") + " ms, chậm nhất " + times.Last().ToString("0.000") + " ms");
             Check(median <= 1, "trung vị " + median.ToString("0.000") + " ms");
+        });
+    }
+
+    /// <summary>
+    /// The app's frame loop (TeacherApp.MoveFrame / Frame / the frame timer) on a fake clock, 0.1 ms steps: 'move(t)'
+    /// says whether the mouse moves at t, 'busy(t)' whether something moves by itself. Returns the frame times.
+    /// </summary>
+    static List<double> PaceRun(FramePacer pacer, FineTimer fine, double from, double to, Func<double, bool> move, Func<double, bool> busy)
+    {
+        var frames = new List<double>();
+        double armed = from + FramePacer.BusyMs / 1000.0;
+        double lastMove = double.NegativeInfinity;
+        Action<double> frame = t =>
+        {
+            frames.Add(t);
+            bool b = t - lastMove < 0.5 || busy(t);
+            pacer.Drawn(t, b);
+            fine.Want(pacer.WantsFineTimer(t));
+            armed = t + pacer.Interval(t, false, double.PositiveInfinity) / 1000.0;
+        };
+        for (long k = (long)Math.Round(from * 10000); k < (long)Math.Round(to * 10000); k++)
+        {
+            double t = k / 10000.0;
+            if (move(t))
+            {
+                lastMove = t;
+                if (pacer.MoveDue(t)) { frame(t); continue; }
+                armed = Math.Min(armed, t + Math.Max(10, pacer.WaitMs(t)) / 1000.0);   // SetTimer waits at least 10 ms
+            }
+            if (t >= armed - 1e-9) frame(t);
+        }
+        return frames;
+    }
+
+    static void PaceTests()
+    {
+        Console.WriteLine("\nNhịp khung hình: tối đa 60 khung/giây, ngủ khi rảnh (YC-050)");
+        Func<double, bool> never = t => false;
+        Run("YC-050 1000 lần rê chuột trong 1 s → ≤ 62 khung; khung cách nhau ≥ 16 ms; điểm cuối vẫn được vẽ", () =>
+        {
+            var pacer = new FramePacer();
+            var fine = new FineTimer { Begin = ms => 0, End = ms => 0 };
+            var frames = PaceRun(pacer, fine, 0, 1.2, t => t < 1 && Math.Round(t * 10000) % 10 == 0, never);
+            int inSecond = frames.Count(t => t < 1);
+            Check(inSecond <= 62 && inSecond >= 50, inSecond + " khung trong giây rê chuột");
+            double minGap = Enumerable.Range(1, frames.Count - 1).Where(i => frames[i] < 1).Select(i => frames[i] - frames[i - 1]).Min();
+            Check(minGap >= 0.016 - 1e-9, "hai khung gần nhất cách " + (minGap * 1000).ToString("0.0") + " ms");
+            Check(frames.Any(t => t >= 0.999 && t <= 0.999 + 0.035), "khung sau lần rê cuối (0,999 s) trong ≤ 35 ms");
+        });
+
+        Run("YC-050 rảnh ≥ 2 s: ≤ 5 lần thức/giây; quét cửa sổ ≤ 2 lần/giây (≤ 10 khi đang rê); rê lại → khung ngay", () =>
+        {
+            var pacer = new FramePacer();
+            var fine = new FineTimer { Begin = ms => 0, End = ms => 0 };
+            var frames = PaceRun(pacer, fine, 0, 10, t => t < 0.5 && Math.Round(t * 10000) % 10 == 0, never);
+            int idle = frames.Count(t => t >= 3 && t < 10);
+            Check(idle <= 5 * 7, (idle / 7.0).ToString("0.0") + " lần thức/giây khi rảnh");
+            Check(frames.Count(t => t >= 0.6 && t < 2.4) >= 20, "2 s đầu sau khi dừng vẫn thức đủ để làm mịn ảnh phóng (YC-048: 0,15 s)");
+            Check(frames.Where(t => t >= 3).Zip(frames.Where(t => t >= 3).Skip(1), (a, b) => b - a).Max() <= 1.0, "rảnh vẫn thức ít nhất mỗi giây (bộ bắt chuột, nút kẹt, kiểm màn YC-043)");
+            Eq(FramePacer.ScanIdle, pacer.ScanEvery(9.9), "rảnh: quét cửa sổ mỗi 0,5 s");
+            Check(1 / pacer.ScanEvery(9.9) <= 2, "≤ 2 lần/giây");
+            pacer.Drawn(10, true);
+            Eq(FramePacer.ScanBusy, pacer.ScanEvery(10), "đang rê: mỗi 0,1 s");
+            double worst = 0;
+            foreach (double back in new[] { 5.0, 5.0371, 5.1033, 5.1999 })   // wherever between two idle ticks
+            {
+                var pz = new FramePacer();
+                var f2 = PaceRun(pz, fine, 0, 6, t => (t < 0.3 && Math.Round(t * 10000) % 10 == 0) || Math.Abs(t - back) < 1e-7, never);
+                worst = Math.Max(worst, f2.First(t => t >= back - 1e-9) - back);
+            }
+            Check(worst <= 0.0165, "rê lại sau khi rảnh: khung đầu sau " + (worst * 1000).ToString("0.0") + " ms (≤ 16 ms)");
+        });
+
+        Run("YC-050 timeBeginPeriod(1) chỉ khi bận, trả sau 2 s rảnh; mỗi lần gọi có cặp trả", () =>
+        {
+            int begun = 0, ended = 0;
+            var pacer = new FramePacer();
+            var fine = new FineTimer { Begin = ms => { Eq(1u, ms, "1 ms"); begun++; return 0; }, End = ms => { Eq(1u, ms, "1 ms"); ended++; return 0; } };
+            PaceRun(pacer, fine, 0, 1, t => t < 0.2 && Math.Round(t * 10000) % 10 == 0, never);
+            Check(fine.Held && begun == 1 && ended == 0, "đang bận: giữ một lần");
+            PaceRun(pacer, fine, 1, 3, never, never);
+            Check(!fine.Held && begun == 1 && ended == 1, "2 s rảnh: đã trả");
+            PaceRun(pacer, fine, 3, 4, t => t < 3.1 && Math.Round(t * 10000) % 10 == 0, never);
+            Check(fine.Held && begun == 2, "rê lại: giữ lại");
+            fine.Want(false); fine.Want(false);
+            Eq(begun, ended, "tắt: số lần gọi = số lần trả");
+            Eq(fine.Begins, fine.Ends, "đếm trong FineTimer");
+            var settle = new FramePacer();
+            PaceRun(settle, fine, 0, 6, never, t => t < 4);   // Vẽ tạm fading, a bar sliding: busy without the mouse
+            Check(settle.Interval(3.9, false, double.PositiveInfinity) <= FramePacer.SettleMs, "đang mờ dần: vẫn khung dày");
+        });
+
+        Run("YC-050 hẹn giờ: thanh ẩn đúng lúc, con trỏ gõ chữ nhấp nháy đều khi rảnh", () =>
+        {
+            var pacer = new FramePacer();
+            pacer.Drawn(0, true);
+            Eq(FramePacer.IdleMs, pacer.Interval(10, false, double.PositiveInfinity), "rảnh: 200 ms");
+            Eq(FramePacer.SettleMs, pacer.Interval(10, true, double.PositiveInfinity), "đang gõ chữ: 50 ms");
+            Eq(40, pacer.Interval(10, false, 10.04), "thanh ẩn sau 40 ms: thức đúng lúc đó");
+            Eq(FramePacer.BusyMs, pacer.Interval(10, false, 10.001), "không dày hơn một khung");
+        });
+
+        Run("YC-050 cổng chuột: khi bật, rê chuột ở mọi nơi đều đánh thức khung (cả màn Chuột), nhấn ở đó vẫn đi xuống Windows", () =>
+        {
+            var seen = new List<GateEvent>();
+            var gate = new ClickGate { Capturing = true, CaptureArea = new RECT(1920, 0, 3200, 800), BypassProbe = () => false, Report = e => seen.Add(e), ReportAllMoves = true };
+            Check(!gate.Decide(Win32.Wm.MouseMove, false, new POINT(500, 400)), "di chuột ngoài bảng không bị giữ");
+            Check(!gate.Decide(Win32.Wm.LButtonDown, false, new POINT(500, 400)), "nhấn ngoài bảng đi xuống Windows");
+            Check(!gate.Decide(Win32.Wm.LButtonUp, false, new POINT(500, 400)), "buông");
+            Eq(1, seen.Count, "chỉ báo di chuột");
+            Eq(GateKind.Move, seen[0].Kind, "di chuột");
         });
     }
 
