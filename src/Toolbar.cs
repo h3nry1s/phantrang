@@ -1232,6 +1232,22 @@ namespace PhanTrang
             return new Point(x, y);
         }
 
+        /// <summary>
+        /// The typing panel's top after its height changes (the «Ký hiệu toán» row shown or hidden, YC-055): a panel
+        /// just above the toolbar band [barTop, barBottom), or one that would grow onto it, keeps its bottom ('gap' clear
+        /// of the bar), growing upwards; any other keeps its top. Always inside the work area when one is given (workBottom > workTop).
+        /// </summary>
+        public static int Regrow(int oldTop, int oldBottom, int height, int workTop, int workBottom, int barTop, int barBottom, int gap)
+        {
+            int top = oldTop;
+            bool above = barBottom > barTop && oldTop < barTop;
+            bool snug = oldBottom <= barTop + gap && oldBottom >= barTop - gap - 2;   // it sits just above the bar
+            bool runsOn = oldTop + height > barTop - gap;                              // growing down would reach the bar
+            if (above && (snug || runsOn)) top = Math.Min(oldBottom, barTop - gap) - height;
+            if (workBottom > workTop) top = Math.Max(workTop, Math.Min(top, workBottom - height));
+            return top;
+        }
+
         /// <summary>A position that keeps the part [partLo, partHi) of the bar 4 px inside [lo, hi).</summary>
         public static int Clamp(int pos, int lo, int hi, int partLo, int partHi)
         {

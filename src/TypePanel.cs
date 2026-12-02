@@ -36,6 +36,7 @@ namespace PhanTrang
         /// <summary>Height per width now (resizing by the corner keeps it).</summary>
         double Aspect { get { return PanelH(bar != null && bar.SymbolsOn) / (double)PanelW; } }
         RECT work;   // the work area given to Open: the panel stays inside it when it grows
+        int barTop, barBottom;   // the toolbar band given to Open: a panel above the bar grows upwards, never under it (YC-055)
 
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
@@ -193,6 +194,7 @@ namespace PhanTrang
         public void Open(RECT work, int toolbarTop, int toolbarBottom, int caretTop, int caretBottom)
         {
             this.work = work;
+            barTop = toolbarTop; barBottom = toolbarBottom;
             Fonts.PrepareInstalled();   // the «Phông trên máy» list, built in the background before the font list opens (YC-054)
             Location = BarPlace.TypingPanel(work, Size, Settings.TypePanelX, Settings.TypePanelY, toolbarTop, toolbarBottom, caretTop, caretBottom, S(10), S(8));
             if (!Visible) Show();
@@ -238,17 +240,19 @@ namespace PhanTrang
         public bool SymbolsShown { get { return bar.SymbolsOn; } }
 
         /// <summary>
-        /// Shows or hides the «Ký hiệu toán» row (remembered). The panel grows or shrinks from its top left corner,
-        /// moving up only when it would leave the work area; what is typed stays.
+        /// Shows or hides the «Ký hiệu toán» row (remembered). The panel grows or shrinks from its top left corner;
+        /// a panel above the toolbar keeps its bottom instead, so the new row never goes under the bar (YC-055).
+        /// It stays inside the work area; what is typed stays.
         /// </summary>
         public void SetSymbols(bool on)
         {
             Settings.TypeSymbols = on;
             bar.SymbolsOn = on;
             symbols.Visible = on;
+            int oldTop = Top, oldBottom = Bottom;
             ClientSize = new Size(ClientSize.Width, (int)Math.Round(ClientSize.Width * Aspect));
             builtSize = Size;
-            if (work.Bottom > work.Top && Bottom > work.Bottom) Top = Math.Max(work.Top, work.Bottom - Height);
+            Top = BarPlace.Regrow(oldTop, oldBottom, Height, work.Top, work.Bottom, barTop, barBottom, S(10));
             bar.Invalidate();
             Invalidate();
             if (Visible) box.Focus();

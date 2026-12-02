@@ -452,6 +452,27 @@ static class T
             }
             finally { Settings.Dir = null; Settings.Load(); }
         });
+        Run("YC-055 bật Ký hiệu toán: khung ở trên thanh công cụ cao lên trên, không chui xuống dưới thanh", () =>
+        {
+            // 1080p work area, bar band 980..1030, panel 132 tall placed 10 px above the bar (as Open does)
+            int top = BarPlace.Regrow(838, 970, 180, 0, 1040, 980, 1030, 10);
+            Eq(790, top, "trên thanh: giữ mép dưới");
+            Check(top + 180 <= 980 - 10, "không chạm thanh");
+            Eq(838, BarPlace.Regrow(790, 970, 132, 0, 1040, 980, 1030, 10), "tắt lại: về chỗ cũ");
+            Eq(60, BarPlace.Regrow(60, 192, 180, 0, 1040, 10, 50, 10), "dưới thanh (thanh ở trên): giữ mép trên");
+            Eq(300, BarPlace.Regrow(300, 432, 180, 0, 1040, 980, 1030, 10), "xa thanh: giữ mép trên");
+            Eq(860, BarPlace.Regrow(900, 1032, 180, 0, 1040, 0, 0, 10), "không biết thanh: vẫn trong vùng làm việc");
+            Eq(0, BarPlace.Regrow(40, 172, 180, 0, 1040, 100, 150, 10), "sát mép trên: không ra ngoài");
+            // and BarPlace.TypingPanel's place above the bar + Regrow never overlaps the bar at any scale
+            foreach (double k in new[] { 0.6, 1.0, 1.5 })
+            {
+                var work = new RECT(0, 0, 1920, 1040);
+                int small = (int)Math.Round(132 * k), big = (int)Math.Round(180 * k), g = (int)Math.Round(10 * k);
+                var at = BarPlace.TypingPanel(work, new Size((int)(1060 * k), small), -1, -1, 980, 1030, -1, -1, g, 8);
+                int t = BarPlace.Regrow(at.Y, at.Y + small, big, 0, 1040, 980, 1030, g);
+                Check(t + big <= 980, "tỉ lệ " + k + ": hàng ký hiệu không dưới thanh");
+            }
+        });
         Run("YC-053 A▲ A▼ qua 4 nấc, đứng yên ở hai đầu; tên cỡ trên Vở ô li", () =>
         {
             var barT = typeof(ClassBook).Assembly.GetType("PhanTrang.TypeBar", true);
