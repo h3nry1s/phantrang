@@ -594,6 +594,37 @@ static class T
             var m = Text("a", 0, 0, 100);
             Check(Math.Abs(m.Baseline - 118) > 5, "Tròn tiểu học: chân chữ không ở 1,18 em (" + m.Baseline + ")");
         });
+        Run("YC-054 phông trên máy: sys:Arial dùng được, phông đã gỡ về Tròn tiểu học, lọc phông biểu tượng, danh sách A→Z có tiếng Việt", () =>
+        {
+            Eq("Arial", Fonts.Family("sys:Arial").Name, "Arial");
+            Check(Fonts.Available("sys:Arial"), "Arial có");
+            Eq(Fonts.Family("mali").Name, Fonts.Family("sys:KhongCoPhongNay").Name, "phông không có → Tròn tiểu học");
+            Check(!Fonts.Available("sys:KhongCoPhongNay"), "báo không có");
+            Check(!Fonts.Available("sys:"), "tên rỗng");
+            Eq("Arial", Catalog.FontName("sys:Arial"), "tên hiện");
+            Eq("Chữ tiểu học", Catalog.FontName("tieuhoc"), "tên phông kèm");
+            using (var f = Fonts.Get("sys:Arial", 40)) Eq("Arial", f.Name, "tạo phông");
+            float w;
+            using (var p = TextRuns.Build("Bà em đi chợ", "sys:Arial", 40, PointF.Empty, out w)) Check(p.PointCount > 50, "vẽ được chữ");
+            Near(0.519, Fonts.XHeight(Fonts.Family("sys:Arial")), 0.03, "thân chữ Arial đo từ phông");
+            Check(!Fonts.OffersText("Wingdings"), "Wingdings"); Check(!Fonts.OffersText("Wingdings 3"), "Wingdings 3");
+            Check(!Fonts.OffersText("Segoe MDL2 Assets"), "MDL2"); Check(!Fonts.OffersText("@Malgun Gothic"), "@");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var list = Fonts.Installed();
+            long ms = sw.ElapsedMilliseconds;
+            int total; using (var all = new System.Drawing.Text.InstalledFontCollection()) total = all.Families.Length;
+            Console.WriteLine("         {0} phông trên máy, {1} viết được tiếng Việt, dựng danh sách {2} ms", total, list.Count, ms);
+            Check(ms < 3000, "dựng danh sách " + ms + " ms");
+            Check(list.Contains("Arial") && list.Contains("Times New Roman") && list.Contains("Segoe UI"), "có Arial, Times New Roman, Segoe UI");
+            Check(!list.Any(n => n.StartsWith("Wingdings") || n == "Marlett" || n == "Webdings" || n.StartsWith("@")), "không có phông biểu tượng");
+            for (int i = 1; i < list.Count; i++) Check(string.Compare(list[i - 1], list[i], StringComparison.CurrentCultureIgnoreCase) <= 0, "A→Z ở " + list[i]);
+            Check(ReferenceEquals(list, Fonts.Installed()), "dựng một lần");
+            // on «Vở ô li» an installed font is sized from its own x-height too
+            var sc = new Stage(); sc.Resize(1920, 1080); sc.RefH = 1080; sc.SetBoard("oli");
+            sc.Caret = sc.SnapCaret(new PointF(400, 500), "sys:Arial", 52, 2);
+            sc.ShowTyping("Bà", "sys:Arial", 52, 2);
+            Near(30, Fonts.XHeight(Fonts.Family("sys:Arial")) * sc.TypingLine.Px, 0.5, "Arial thân chữ 2 ô li");
+        });
         Run("YC-052 dòng chữ có bước riêng: phóng trang thì bước nhân theo", () =>
         {
             var t = Text("Bà", 0, 0, 60);

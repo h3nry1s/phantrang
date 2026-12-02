@@ -85,7 +85,103 @@ namespace PhanTrang
             Load();
             FontFamily f;
             if (families.TryGetValue(id, out f)) return f;
+            if (IsInstalledId(id))
+            {
+                // a font the teacher installed on this computer (YC-054): used, never copied; gone → the default font
+                if (!installedFamilies.TryGetValue(id, out f))
+                {
+                    try { f = new FontFamily(id.Substring(SysPrefix.Length)); } catch (ArgumentException) { f = null; }
+                    installedFamilies[id] = f;
+                }
+                if (f != null) return f;
+                if (families.TryGetValue("mali", out f)) return f;
+            }
             return new FontFamily(id == "slant" || id == "brush" ? "Segoe Script" : "Segoe UI");
+        }
+
+        // ---- fonts installed on this computer (YC-054, owner 02/12: like Word, use only what the teacher installed) ----
+
+        /// <summary>Prefix of the id of an installed font: "sys:Times New Roman".</summary>
+        public const string SysPrefix = "sys:";
+        public static bool IsInstalledId(string id) { return id != null && id.StartsWith(SysPrefix, StringComparison.Ordinal) && id.Length > SysPrefix.Length; }
+        public static string InstalledId(string familyName) { return SysPrefix + familyName; }
+        static readonly Dictionary<string, FontFamily> installedFamilies = new Dictionary<string, FontFamily>();
+
+        /// <summary>True when the id's font can be drawn here: a bundled font, or an installed one still present.</summary>
+        public static bool Available(string id)
+        {
+            Load();
+            if (families.ContainsKey(id)) return true;
+            if (!IsInstalledId(id)) return false;
+            Family(id);
+            FontFamily f;
+            return installedFamilies.TryGetValue(id, out f) && f != null;
+        }
+
+        /// <summary>Letters a font must have to be offered for Vietnamese writing.</summary>
+        public const string VietnameseSample = "ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ";
+
+        /// <summary>Icon and symbol fonts that have letters in name only.</summary>
+        static readonly string[] NotForText = { "Segoe MDL2 Assets", "Segoe Fluent Icons", "Marlett", "Webdings", "Symbol", "Segoe UI Emoji", "Segoe UI Symbol", "MT Extra", "HoloLens MDL2 Assets", "Segoe Boot Semilight" };
+
+        static List<string> installed;
+        static readonly object installedLock = new object();
+
+        /// <summary>
+        /// The families installed on this computer that can write Vietnamese, A → Z (built once: ~0.3 s for 136 families
+        /// on the dev machine, see the test; <see cref="PrepareInstalled"/> builds it in the background when typing starts).
+        /// Icon fonts (Wingdings, Segoe MDL2 …) and vertical "@" faces are left out.
+        /// </summary>
+        public static List<string> Installed()
+        {
+            lock (installedLock)
+            {
+                if (installed != null) return installed;
+                var list = new List<string>();
+                try
+                {
+                    using (var all = new InstalledFontCollection())
+                        foreach (var fam in all.Families)
+                        {
+                            string name = fam.Name;
+                            if (!OffersText(name)) continue;
+                            bool ok = true;
+                            try
+                            {
+                                if (!fam.IsStyleAvailable(FontStyle.Regular) && !fam.IsStyleAvailable(FontStyle.Bold) && !fam.IsStyleAvailable(FontStyle.Italic)) ok = false;
+                                else
+                                {
+                                    var have = RangesOf(fam);   // not the shared cache: this may run off the UI thread
+                                    foreach (char c in VietnameseSample) if (!InRanges(have, c)) { ok = false; break; }
+                                }
+                            }
+                            catch { ok = false; }
+                            if (ok) list.Add(name);
+                        }
+                }
+                catch { }
+                list.Sort(StringComparer.CurrentCultureIgnoreCase);
+                installed = list;
+                return list;
+            }
+        }
+
+        /// <summary>True once <see cref="Installed"/> is built (the font list opens without waiting).</summary>
+        public static bool InstalledReady { get { return installed != null; } }
+
+        /// <summary>Builds <see cref="Installed"/> on a background thread, once.</summary>
+        public static void PrepareInstalled()
+        {
+            if (installed != null) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { Installed(); } catch { } });
+        }
+
+        /// <summary>False for the icon fonts and vertical faces, which are never offered.</summary>
+        public static bool OffersText(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.StartsWith("@")) return false;
+            if (name.StartsWith("Wingdings", StringComparison.OrdinalIgnoreCase)) return false;
+            return Array.IndexOf(NotForText, name) < 0;
         }
 
         public static FontStyle StyleFor(FontFamily f)
@@ -119,39 +215,47 @@ namespace PhanTrang
         {
             if (c < 0x80 || char.IsWhiteSpace(c) || char.IsSurrogate(c)) return true;
             List<int[]> list;
-            if (!ranges.TryGetValue(fam.Name, out list))
-            {
-                list = new List<int[]>();
-                try
-                {
-                    using (var f = new Font(fam, 32, StyleFor(fam), GraphicsUnit.Pixel))
-                    {
-                        IntPtr dc = CreateCompatibleDC(IntPtr.Zero), hf = f.ToHfont(), old = SelectObject(dc, hf);
-                        uint size = GetFontUnicodeRanges(dc, IntPtr.Zero);
-                        if (size > 0)
-                        {
-                            IntPtr buf = System.Runtime.InteropServices.Marshal.AllocHGlobal((int)size);
-                            GetFontUnicodeRanges(dc, buf);
-                            int count = System.Runtime.InteropServices.Marshal.ReadInt32(buf, 12);
-                            for (int i = 0; i < count; i++)
-                            {
-                                int low = (ushort)System.Runtime.InteropServices.Marshal.ReadInt16(buf, 16 + i * 4);
-                                int n = (ushort)System.Runtime.InteropServices.Marshal.ReadInt16(buf, 18 + i * 4);
-                                list.Add(new[] { low, low + n - 1 });
-                            }
-                            System.Runtime.InteropServices.Marshal.FreeHGlobal(buf);
-                        }
-                        SelectObject(dc, old);
-                        DeleteObject(hf);
-                        DeleteDC(dc);
-                    }
-                }
-                catch { }
-                ranges[fam.Name] = list;
-            }
+            if (!ranges.TryGetValue(fam.Name, out list)) ranges[fam.Name] = list = RangesOf(fam);
+            return InRanges(list, c);
+        }
+
+        static bool InRanges(List<int[]> list, char c)
+        {
             if (list.Count == 0) return true;   // unknown: trust the font
             foreach (var r in list) if (c >= r[0] && c <= r[1]) return true;
             return false;
+        }
+
+        /// <summary>The characters the family has, as GDI reports them (no shared state: safe off the UI thread).</summary>
+        static List<int[]> RangesOf(FontFamily fam)
+        {
+            var list = new List<int[]>();
+            try
+            {
+                using (var f = new Font(fam, 32, StyleFor(fam), GraphicsUnit.Pixel))
+                {
+                    IntPtr dc = CreateCompatibleDC(IntPtr.Zero), hf = f.ToHfont(), old = SelectObject(dc, hf);
+                    uint size = GetFontUnicodeRanges(dc, IntPtr.Zero);
+                    if (size > 0)
+                    {
+                        IntPtr buf = System.Runtime.InteropServices.Marshal.AllocHGlobal((int)size);
+                        GetFontUnicodeRanges(dc, buf);
+                        int count = System.Runtime.InteropServices.Marshal.ReadInt32(buf, 12);
+                        for (int i = 0; i < count; i++)
+                        {
+                            int low = (ushort)System.Runtime.InteropServices.Marshal.ReadInt16(buf, 16 + i * 4);
+                            int n = (ushort)System.Runtime.InteropServices.Marshal.ReadInt16(buf, 18 + i * 4);
+                            list.Add(new[] { low, low + n - 1 });
+                        }
+                        System.Runtime.InteropServices.Marshal.FreeHGlobal(buf);
+                    }
+                    SelectObject(dc, old);
+                    DeleteObject(hf);
+                    DeleteDC(dc);
+                }
+            }
+            catch { }
+            return list;
         }
 
         [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern uint GetFontData(IntPtr hdc, uint table, uint offset, byte[] buffer, uint length);
@@ -305,6 +409,9 @@ namespace PhanTrang
 
         /// <summary>The display name for an id, or the id itself if unknown.</summary>
         public static string Label(string[][] list, string id) { var row = Find(list, id); return row != null ? row[1] : id; }
+
+        /// <summary>The name shown for a typing font: «Chữ tiểu học», or an installed font's own name (YC-054).</summary>
+        public static string FontName(string id) { return Fonts.IsInstalledId(id) ? id.Substring(Fonts.SysPrefix.Length) : Label(TextFonts, id); }
 
         /// <summary>Third column of the entry for 'id' as a number, or 'fallback'.</summary>
         static double Third(string[][] list, string id, double fallback)
