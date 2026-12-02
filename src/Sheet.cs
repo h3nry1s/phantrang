@@ -245,16 +245,27 @@ namespace PhanTrang
             for (float y = start; y <= v.H; y += step, n++) v.Row(g, n % boldEvery == 0 ? bold : thin, y);
         }
 
+        // ---- Vở ô li geometry (page units), shared with typing on the lines (YC-052) ----
+
+        /// <summary>One big square of «Vở ô li»: between two bold lines (4 ô li).</summary>
+        public static float OliSquare(double refH) { return (float)(refH / 18); }
+        /// <summary>One ô li: the gap between two ruled lines.</summary>
+        public static float OliCell(double refH) { return OliSquare(refH) / 4; }
+        /// <summary>Height of the first bold line; the next ones follow every <see cref="OliSquare"/>.</summary>
+        public static float OliFirstBold(double refH) { return OliSquare(refH) * 0.6f; }
+        /// <summary>The first bold line down the page, just right of the red margin; the next ones follow every <see cref="OliSquare"/>.</summary>
+        public static float OliFirstColumn(double refH) { return OliSquare(refH) * 2.5f; }
+
         /// <summary>Vở ô li: tall squares, each split into 4 rows by 3 thin lines, with a red margin.</summary>
         static void ExerciseBook(Graphics g, Look v, double refH)
         {
             Fill(g, Color.FromArgb(253, 252, 247), v);
-            float square = (float)(refH / 18), left = square * 2.5f;
+            float square = OliSquare(refH), left = OliFirstColumn(refH);
             using (var thin = new Pen(Color.FromArgb(214, 204, 236), 1))
             using (var bold = new Pen(Color.FromArgb(160, 140, 214), 1.4f))
             using (var margin = new Pen(Color.FromArgb(229, 90, 90), 1.6f))
             {
-                Rows(g, thin, bold, 4, square * 0.6f, square / 4, v);
+                Rows(g, thin, bold, 4, OliFirstBold(refH), OliCell(refH), v);
                 for (float x = left; x < v.W; x += square) v.Column(g, bold, x);
                 v.Column(g, margin, left - square * 0.12f);
             }

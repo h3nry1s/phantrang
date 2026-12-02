@@ -464,6 +464,149 @@ static class T
             Near(top + 3 * step, sc.SnapToLine(top + 3 * step + step * 0.9f, px), 0.01, "dòng 4");
             Check(sc.SnapToLine(3, px) >= 0, "không lên khỏi mép trên");
         });
+        Run("YC-052 hằng số ô li: dòng đậm, dòng mảnh, đường dọc của nền Vở ô li nằm đúng chỗ các hằng số nói", () =>
+        {
+            const double refH = 1080;
+            Near(15, Paper.OliCell(refH), 1e-4, "1 ô li = 15 px ở 1080");
+            Near(36, Paper.OliFirstBold(refH), 1e-3, "dòng đậm đầu");
+            Near(150, Paper.OliFirstColumn(refH), 1e-3, "đường dọc đầu");
+            using (var bmp = Paper.Make("oli", 1920, 1080, refH))
+            {
+                Func<int, int, bool> bold = (x, y) => { var c = bmp.GetPixel(x, y); return c.R < 200 && c.B > 180; };
+                for (int n = 0; n < 17; n++)
+                {
+                    int y = (int)Math.Round(Paper.OliFirstBold(refH) + n * Paper.OliSquare(refH));
+                    Check(bold(700, y) || bold(700, y - 1) || bold(700, y + 1), "dòng đậm #" + n + " ở " + y);
+                }
+                Check(!bold(700, (int)Math.Round(Paper.OliFirstBold(refH) + 2 * Paper.OliCell(refH))), "giữa ô to là dòng mảnh");
+                for (int n = 0; n < 5; n++)
+                {
+                    int x = (int)Math.Round(Paper.OliFirstColumn(refH) + n * Paper.OliSquare(refH));
+                    Check(bold(x, 500) || bold(x - 1, 500) || bold(x + 1, 500), "đường dọc #" + n);
+                }
+            }
+        });
+        Run("YC-052 gõ trên Vở ô li: chân chữ trên dòng đậm, thân chữ đúng 1–4 ô li, Enter bước 4 lần, đầu dòng ở đường dọc (2 phông × 2 màn × 2 zoom)", () =>
+        {
+            foreach (var font in new[] { "tieuhoc", "mali" })
+                foreach (var refH in new[] { 1080, 768 })
+                    foreach (var zoom in new[] { 1f, 2f })
+                        for (int rows = 1; rows <= 4; rows++)
+                        {
+                            string at = font + " " + refH + " zoom " + zoom + " cỡ " + rows + ": ";
+                            var sc = new Stage();
+                            sc.Resize(refH * 16 / 9, refH); sc.RefH = refH; sc.SetBoard("oli");
+                            if (zoom != 1) sc.View.ZoomAt(new PointF(100, 100), zoom);
+                            Check(sc.OliTyping, at + "bật theo ô li");
+                            float u = Paper.OliCell(refH), square = Paper.OliSquare(refH), first = Paper.OliFirstBold(refH);
+                            Func<float, double> offBold = b => { double k = (b - first) / square; return Math.Abs(k - Math.Round(k)) * square; };
+                            float screenPx = 52 / zoom;   // what the app passes: ignored on ô li
+                            sc.Caret = sc.SnapCaret(new PointF(refH * 0.4f + 7, refH * 0.47f), font, screenPx, rows);
+                            sc.ShowTyping("Bà em đi chợ", font, screenPx, rows);
+                            var t = sc.TypingLine;
+                            float b0 = t.Pos.Y + t.Baseline;
+                            Check(offBold(b0) <= 0.5, at + "chân chữ cách dòng đậm " + offBold(b0));
+                            Check(b0 >= refH * 0.47f - 0.5f, at + "dòng đậm ở dưới chỗ bấm");
+                            Near(rows * u, Fonts.XHeight(Fonts.Family(font)) * t.Px, 0.5, at + "thân chữ");
+                            double col = (t.Pos.X - Paper.OliFirstColumn(refH)) / square;
+                            Near(Math.Round(col), col, 0.5 / square, at + "đầu dòng ở đường dọc");
+                            Check(t.Pos.X <= refH * 0.4f + 7, at + "đường dọc bên trái chỗ bấm");
+                            for (int i = 1; i <= 5; i++)
+                            {
+                                sc.ShowTyping("dòng " + i, font, screenPx, rows);
+                                sc.CommitTyping();
+                                t = sc.TypingLine;
+                                float b = t.Pos.Y + t.Baseline;
+                                Near(b0 + i * 4 * rows * u, b, 0.5, at + "dòng " + i + " bước 4·" + rows + " ô li");
+                                Check(offBold(b) <= 0.5, at + "dòng " + i + " trên dòng đậm");
+                            }
+                            var lines = sc.Current.Marks.OfType<TextMark>().ToList();
+                            Eq(5, lines.Count, at + "5 dòng đã đặt");
+                            Near(4 * rows * u, lines[0].LineStep, 0.01, at + "dòng đã đặt giữ bước ô li");
+                            Eq(0, sc.GuideLines().Count, at + "không kẻ thêm đường mờ trên vở");
+                        }
+        });
+        Run("YC-052 bấm sát mép trên với cỡ To: chân chữ dời xuống dòng đậm có đủ chỗ cho chữ hoa", () =>
+        {
+            var sc = new Stage(); sc.Resize(1920, 1080); sc.RefH = 1080; sc.SetBoard("oli");
+            float u = Paper.OliCell(1080);
+            sc.Caret = sc.SnapCaret(new PointF(400, Paper.OliFirstBold(1080) + 3), "tieuhoc", 52, 3);
+            sc.ShowTyping("Ấy", "tieuhoc", 52, 3);
+            float b = sc.TypingLine.Pos.Y + sc.TypingLine.Baseline;
+            Check(b - 2.5f * 3 * u >= 0, "chữ hoa không ra khỏi trang: chân ở " + b);
+            Near(Paper.OliFirstBold(1080) + 2 * Paper.OliSquare(1080), b, 0.5, "dòng đậm thứ ba");
+            Check(sc.SnapCaret(new PointF(400, 3), "tieuhoc", 52, 4).Y + sc.TypingLine.Baseline >= 0, "Rất to: không âm");
+        });
+        Run("YC-052 đổi cỡ, đổi phông, xoá dòng cuối trên Vở ô li: vẫn ở dòng đậm đã chọn", () =>
+        {
+            var sc = new Stage(); sc.Resize(1920, 1080); sc.RefH = 1080; sc.SetBoard("oli");
+            sc.Caret = sc.SnapCaret(new PointF(400, 500), "mali", 52, 2);
+            sc.ShowTyping("Bà", "mali", 52, 2);
+            float b = sc.TypingLine.Pos.Y + sc.TypingLine.Baseline;
+            sc.ShowTyping("Bà", "tieuhoc", 52, 2);
+            Near(b, sc.TypingLine.Pos.Y + sc.TypingLine.Baseline, 0.5, "đổi phông giữ dòng");
+            sc.ShowTyping("Bà", "tieuhoc", 52, 3);
+            Near(b, sc.TypingLine.Pos.Y + sc.TypingLine.Baseline, 0.5, "đổi cỡ giữ dòng");
+            sc.CommitTyping();
+            sc.ShowTyping("Em", "mali", 52, 1);
+            sc.RemoveLastLine();
+            Near(b, sc.TypingLine.Pos.Y + sc.TypingLine.Baseline, 0.5, "xoá dòng cuối: về dòng cũ");
+        });
+        Run("YC-052 đổi nền giữa lúc gõ: ô li ↔ bảng xanh, dòng đang gõ theo nền mới, dòng đã đặt giữ nguyên", () =>
+        {
+            var sc = new Stage(); sc.Resize(1920, 1080); sc.RefH = 1080; sc.SetBoard("oli");
+            sc.Caret = sc.SnapCaret(new PointF(400, 500), "tieuhoc", 52, 2);
+            sc.ShowTyping("dòng một", "tieuhoc", 52, 2);
+            sc.CommitTyping();
+            var placed = sc.Current.Marks.OfType<TextMark>().Single();
+            var was = placed.Pos;
+            sc.ShowTyping("đang gõ", "tieuhoc", 52, 2);
+            Near(60, sc.TypingLine.Px, 0.5, "ô li 2: cỡ 60 px (Playwrite: thân chữ nửa cỡ)");
+            sc.SetBoard("green");
+            sc.ShowTyping("đang gõ", "tieuhoc", 52, 2);
+            Near(52, sc.TypingLine.Px, 0.01, "bảng xanh: cỡ thường");
+            Check(sc.GuideLines().Count > 0, "bảng xanh có dòng kẻ mờ");
+            sc.SetBoard("oli");
+            sc.ShowTyping("đang gõ", "tieuhoc", 52, 2);
+            float b = sc.TypingLine.Pos.Y + sc.TypingLine.Baseline, k = (b - Paper.OliFirstBold(1080)) / Paper.OliSquare(1080);
+            Near(Math.Round(k), k, 0.5 / 60, "về lại ô li: trên dòng đậm");
+            Eq(was, sc.Current.Marks.OfType<TextMark>().Single().Pos, "dòng đã đặt không dời");
+            sc.TypeLines = false;
+            sc.ShowTyping("đang gõ", "tieuhoc", 52, 2);
+            Near(52, sc.TypingLine.Px, 0.01, "tắt kẻ dòng: không theo ô li");
+            Check(!sc.OliTyping, "tắt");
+        });
+        Run("YC-052 ngoài Vở ô li như cũ; đường kẻ mờ nằm đúng chân chữ của phông (không còn 1,18 em)", () =>
+        {
+            foreach (var font in new[] { "mali", "chalk", "tieuhoc" })
+            {
+                var sc = new Stage(); sc.Resize(1920, 1080); sc.RefH = 1080; sc.SetBoard("green");
+                float px = 54;
+                var c = sc.SnapCaret(new PointF(300, 400), font, px, 2);
+                Eq(new PointF(300, sc.SnapToLine(400, px)), c, font + ": như SnapToLine");
+                sc.Caret = c;
+                sc.ShowTyping("Bà", font, px, 2);
+                Near(px * 1.3, sc.TypingLine.LineStep, 1e-3, font + ": bước 1,3 em");
+                float b = sc.TypingLine.Pos.Y + sc.TypingLine.Baseline;
+                Check(sc.GuideLines().Any(y => Math.Abs(y - b) < 0.5), font + ": có đường mờ ở chân chữ " + b);
+                Check(sc.TypingFrame.Bottom >= b, font + ": khung vàng chứa chân chữ");
+            }
+            var m = Text("a", 0, 0, 100);
+            Check(Math.Abs(m.Baseline - 118) > 5, "Tròn tiểu học: chân chữ không ở 1,18 em (" + m.Baseline + ")");
+        });
+        Run("YC-052 dòng chữ có bước riêng: phóng trang thì bước nhân theo", () =>
+        {
+            var t = Text("Bà", 0, 0, 60);
+            t.LineStep = 120;
+            t.Rescale(1.5f, PointF.Empty);
+            Near(180, t.LineStep, 1e-3, "bước");
+            var d = Text("Bà", 0, 0, 60);
+            d.Rescale(2, PointF.Empty);
+            Near(120 * 1.3, d.LineStep, 1e-3, "bước mặc định theo cỡ");
+            float w;
+            using (var p = TextRuns.Build("em", "tieuhoc", 60, PointF.Empty, out w))
+                Eq(System.Drawing.Drawing2D.FillMode.Winding, p.FillMode, "chữ nối nét: chỗ chồng nét vẫn tô kín (không lốm đốm)");
+        });
         Run("giữ chuột rồi buông ở bất cứ đâu (kể cả trên thanh công cụ): luôn báo đã buông", () =>
         {
             var seen = new List<GateEvent>();

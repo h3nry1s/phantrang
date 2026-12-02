@@ -176,6 +176,7 @@ namespace PhanTrang
                     h("Gõ chữ & ký hiệu toán");
                     lead("Không cần viết bằng chuột: gõ bàn phím, chữ hiện lên như viết tay.");
                     steps(new[] { "Chọn Viết, rồi Gõ chữ.", "Bấm vào dòng kẻ mờ muốn viết, khung vàng cho biết chữ sẽ nằm ở đâu.", "Gõ trong khung “Gõ lên bảng”. Nhấn Enter để xuống dòng." });
+                    tip("Trên nền Vở ô li, chữ tự nằm trên dòng kẻ đậm, cao đúng số ô li đã chọn. Phóng to bảng thì chữ vẫn đúng ô li.");
                     row("open", "Khung gõ che chỗ viết?", "Kéo khung ở chỗ trống (chữ “Gõ lên bảng”) sang chỗ khác; kéo góc dưới bên phải để to hoặc nhỏ lại.");
                     row("type", "7 kiểu chữ", "Chữ tiểu học, Chữ in cho bé, Tròn tiểu học, Chữ phấn, Nét nghiêng, Bút lông, Chữ in rõ. Chọn cỡ chữ và màu phấn ngay trong khung gõ.");
                     keys("Gõ tắt ký hiệu toán", new[]

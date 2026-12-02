@@ -42,8 +42,8 @@ namespace PhanTrang
             {
                 typePanelScale = scale;
                 typePanel = new TypePanel(scale, size);
-                typePanel.TextTyped += text => TypeBoard.Stage.ShowTyping(text, Settings.TextFont, TypingPx);
-                typePanel.LookChanged += () => TypeBoard.Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
+                typePanel.TextTyped += text => ShowLine(TypeBoard.Stage, text);
+                typePanel.LookChanged += () => ShowLine(TypeBoard.Stage, typePanel.Typed);
                 typePanel.Commit += () => { TypeBoard.Stage.CommitTyping(); typePanel.ClearText(); Refresh(); };
                 typePanel.RemoveLast += () => { TypeBoard.Stage.RemoveLastLine(); Refresh(); };
                 typePanel.CloseRequested += () => SetTool(TypeBoard, "pointer");
@@ -56,13 +56,21 @@ namespace PhanTrang
                 };
             }
             var st = b.Stage;
-            st.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
+            ShowLine(st, typePanel.Typed);
             // the panel keeps clear of the line being typed, where it shows on screen
             var caret = st.ToScreen(st.Caret);
-            int caretTop = b.Monitor.Top + (int)caret.Y;
-            typePanel.Open(tw, b.Bar.ScreenTop, b.Bar.ScreenBottom, caretTop, caretTop + (int)(TypingScreenPx * 1.3f));   // on that board's monitor, clear of its bar
+            int caretTop = b.Monitor.Top + (int)caret.Y, caretBottom = caretTop + (int)(TypingScreenPx * 1.3f);
+            if (st.TypingFrame.Height > 0) caretBottom = Math.Max(caretBottom, b.Monitor.Top + (int)st.ToScreen(st.TypingFrame).Bottom);   // tall fonts, ô li sizes
+            typePanel.Open(tw, b.Bar.ScreenTop, b.Bar.ScreenBottom, caretTop, caretBottom);   // on that board's monitor, clear of its bar
             UpdateInput();
             Frame();
+        }
+
+        /// <summary>Shows the line being typed on 'st' in the chosen font and size (on «Vở ô li»: its ô li size, YC-052).</summary>
+        void ShowLine(Stage st, string text)
+        {
+            st.ShowTyping(text, Settings.TextFont, TypingPx, Catalog.OliRows);
+            if (typePanel != null && !typePanel.IsDisposed) typePanel.SetOli(st.OliTyping);
         }
 
         double typePanelScale;
@@ -91,7 +99,7 @@ namespace PhanTrang
             old.Dispose();
             if (!wasOpen || !on || TypeBoard.Tools.Tool != "type") return;
             OpenTyping();
-            if (typePanel != null) { typePanel.SetText(text); TypeBoard.Stage.ShowTyping(text, Settings.TextFont, TypingPx); }
+            if (typePanel != null) { typePanel.SetText(text); ShowLine(TypeBoard.Stage, text); }
         }
 
         /// <summary>Hides the typing panel; a line typed but not yet put down goes onto the page.</summary>
@@ -114,7 +122,7 @@ namespace PhanTrang
 
         void RefreshTyping()
         {
-            if (typePanel != null && typePanel.Visible) TypeBoard.Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
+            if (typePanel != null && typePanel.Visible) ShowLine(TypeBoard.Stage, typePanel.Typed);
         }
 
         // ---- dialogs over the board ----

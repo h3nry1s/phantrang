@@ -154,6 +154,61 @@ namespace PhanTrang
             return false;
         }
 
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern uint GetFontData(IntPtr hdc, uint table, uint offset, byte[] buffer, uint length);
+        static readonly Dictionary<string, float> xHeights = new Dictionary<string, float>();
+
+        /// <summary>
+        /// The height of the small letters (x, a, o …) as a share of the font size: the font's own figure
+        /// (OS/2 sxHeight) or, when it has none, measured on the letter x. Used to write on «Vở ô li» (YC-052).
+        /// </summary>
+        public static float XHeight(FontFamily fam)
+        {
+            float v;
+            if (xHeights.TryGetValue(fam.Name, out v)) return v;
+            v = 0;
+            var style = StyleFor(fam);
+            try
+            {
+                using (var f = new Font(fam, 64, style, GraphicsUnit.Pixel))
+                {
+                    IntPtr dc = CreateCompatibleDC(IntPtr.Zero), hf = f.ToHfont(), old = SelectObject(dc, hf);
+                    try
+                    {
+                        const uint Os2 = 0x322F534F;   // "OS/2", as GDI wants the tag
+                        uint n = GetFontData(dc, Os2, 0, null, 0);
+                        if (n != 0xFFFFFFFF && n >= 88)
+                        {
+                            var b = new byte[n];
+                            GetFontData(dc, Os2, 0, b, n);
+                            int version = (b[0] << 8) | b[1], sx = (short)((b[86] << 8) | b[87]);
+                            if (version >= 2 && sx > 0) v = sx / (float)fam.GetEmHeight(style);
+                        }
+                    }
+                    finally { SelectObject(dc, old); DeleteObject(hf); DeleteDC(dc); }
+                }
+            }
+            catch { }
+            if (v < 0.2f || v > 0.9f) v = MeasuredXHeight(fam, style);
+            xHeights[fam.Name] = v;
+            return v;
+        }
+
+        static float MeasuredXHeight(FontFamily fam, FontStyle style)
+        {
+            try
+            {
+                using (var p = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    p.AddString("x", fam, (int)style, 1000, PointF.Empty, StringFormat.GenericTypographic);
+                    var r = p.GetBounds();
+                    float baseLine = 1000f * fam.GetCellAscent(style) / fam.GetEmHeight(style), h = (baseLine - r.Top) / 1000f;
+                    if (h >= 0.2f && h <= 0.9f) return h;
+                }
+            }
+            catch { }
+            return 0.5f;
+        }
+
         static FontFamily[] fallbacks;
         /// <summary>Symbol fonts that ship with Windows, tried in order for characters the main font lacks.</summary>
         public static FontFamily[] Fallbacks
@@ -218,8 +273,27 @@ namespace PhanTrang
         /// <summary>Text height as a fraction of the screen height.</summary>
         public static readonly string[][] TextSizes =
         {
-            new[] { "s", "Nhỏ", "0.034" }, new[] { "m", "Vừa", "0.048" }, new[] { "l", "To", "0.064" }, new[] { "xl", "Rất to", "0.085" },
+            new[] { "s", "Nhỏ", "0.034", "1" }, new[] { "m", "Vừa", "0.048", "2" }, new[] { "l", "To", "0.064", "3" }, new[] { "xl", "Rất to", "0.085", "4" },
         };
+
+        /// <summary>On «Vở ô li» (YC-052) a size is the height of the small letters in ô li: Nhỏ 1, Vừa 2, To 3, Rất to 4.</summary>
+        public static int OliRowsOf(string size)
+        {
+            var row = Find(TextSizes, size);
+            int n;
+            return row != null && row.Length > 3 && int.TryParse(row[3], out n) ? n : 2;
+        }
+        public static int OliRows { get { return OliRowsOf(Settings.TextSize); } }
+
+        /// <summary>The size's name on «Vở ô li»: «2 ô li»; long: «2 ô li · cỡ vừa» (the two sizes of the model letters).</summary>
+        public static string OliSizeLabel(string size, bool longForm)
+        {
+            int n = OliRowsOf(size);
+            string s = n + " ô li";
+            if (longForm && n == 1) s += " · cỡ nhỏ";
+            if (longForm && n == 2) s += " · cỡ vừa";
+            return s;
+        }
 
         public static readonly string[][] PointerSizes =
         {

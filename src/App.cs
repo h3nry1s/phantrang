@@ -148,7 +148,7 @@ namespace PhanTrang
             savedTools = now;
             foreach (var b in boards.All) ApplyBoard(b);
             var ts = TypeBoard.Stage;
-            if (ts.Typing && typePanel != null) ts.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
+            if (ts.Typing && typePanel != null) ShowLine(ts, typePanel.Typed);
             if (typePanel != null) typePanel.Refresh2();
             if (typePanel != null && !typePanel.IsDisposed && Math.Abs(typePanel.SizeSetting - Settings.TypePanelSize) > 0.001) Post(RebuildTypePanel);
             foreach (var b in boards.All) { b.Bar.Rebuild(); b.Bar.ReloadPlace(); }
@@ -288,7 +288,7 @@ namespace PhanTrang
         void ClearInk(MonitorBoard b)
         {
             b.Stage.ClearInk();
-            if (typePanel != null && typePanel.Visible && b == TypeBoard) b.Stage.ShowTyping(typePanel.Typed, Settings.TextFont, TypingPx);
+            if (typePanel != null && typePanel.Visible && b == TypeBoard) ShowLine(b.Stage, typePanel.Typed);
             Refresh();
         }
 
@@ -684,7 +684,7 @@ namespace PhanTrang
                 if (typePanel != null && typePanel.Typed.Trim().Length > 0) { was.Stage.CommitTyping(); typePanel.ClearText(); }
                 if (was != b) was.Stage.StopTyping();
                 typeBoard = b;
-                st.Caret = new PointF(at.X, Settings.TypeLines ? st.SnapToLine(at.Y, TypingPx) : at.Y - TypingPx * 0.6f);
+                st.Caret = st.SnapCaret(at, Settings.TextFont, TypingPx, Catalog.OliRows);   // on «Vở ô li»: on a bold line (YC-052)
                 OpenTyping(b);
             }
             else

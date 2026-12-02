@@ -212,6 +212,9 @@ namespace PhanTrang
 
         protected override bool ShowWithoutActivation { get { return true; } }
         public void Refresh2() { chips.Invalidate(); }
+
+        /// <summary>The board typed on is «Vở ô li» with lines on: the sizes read in ô li (YC-052).</summary>
+        public void SetOli(bool on) { if (chips.Oli != on) { chips.Oli = on; chips.Invalidate(); } }
     }
 
     /// <summary>White rounded field around the text box (the box itself has no border).</summary>
@@ -308,6 +311,8 @@ namespace PhanTrang
         readonly float k;
         readonly List<Tuple<Rectangle, string, string>> hits = new List<Tuple<Rectangle, string, string>>();
         int hover = -1;
+        /// <summary>Sizes named in ô li («2 ô li»): typing on «Vở ô li».</summary>
+        public bool Oli;
         public event Action Changed;
 
         public ChipRow(float scale)
@@ -378,7 +383,7 @@ namespace PhanTrang
                         bool on = Settings.TextSize == s[0];
                         if (on) using (var p = Draw.Round(r, S(9))) using (var b = new SolidBrush(Color.White)) g.FillPath(b, p);
                         else if (hits.Count == hover) using (var p = Draw.Round(r, S(9))) using (var b = new SolidBrush(Theme.Hover)) g.FillPath(b, p);
-                        Ui.Text(g, s[1], f, on ? Theme.Green : Theme.Text, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                        Ui.Text(g, Oli ? Catalog.OliSizeLabel(s[0], false) : s[1], f, on ? Theme.Green : Theme.Text, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                         hits.Add(Tuple.Create(r, "size", s[0]));
                         sx += S(56);
                     }

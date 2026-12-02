@@ -1036,23 +1036,93 @@ namespace PhanTrang
         }
 
         public bool Typing { get { return typing != null; } }
+        /// <summary>The line being typed, or null.</summary>
+        public TextMark TypingLine { get { return typing; } }
+        /// <summary>The dashed box around the line being typed (page coordinates), empty when not typing.</summary>
+        public RectangleF TypingFrame { get { return typingFrame; } }
 
-        /// <summary>Shows the line being typed, with a blinking caret, at the sheet's caret.</summary>
-        public void ShowTyping(string text, string fontId, float px)
+        // ---- typing on «Vở ô li» (YC-052): letters stand on the bold lines, the small letters 1–4 ô li tall ----
+
+        int typingRows;                    // the ô li size asked for with the line being typed (0: none)
+        float placedBaseline = float.NaN;  // the bold line the caret was put on …
+        PointF placedCaret;                // … while the caret is still this point
+
+        /// <summary>Typing follows the lines of the page: the board is «Vở ô li» and «Kẻ dòng khi gõ chữ» is on.</summary>
+        public bool OliTyping { get { return TypeLines && Book.OnBoard && Board == "oli"; } }
+
+        /// <summary>The font size (page units, any zoom) whose small letters are 'rows' ô li tall.</summary>
+        public float OliPx(string fontId, int rows) { return Math.Max(1, rows) * Paper.OliCell(RefH) / Fonts.XHeight(Fonts.Family(fontId)); }
+
+        /// <summary>How far Enter moves on «Vở ô li»: four times the small letters (a whole number of big squares).</summary>
+        public float OliLineStep(int rows) { return 4 * Math.Max(1, rows) * Paper.OliCell(RefH); }
+
+        /// <summary>The first bold line at or below y with room above it for capitals and tall letters (2.5 × the small letters).</summary>
+        public float OliBaseline(float y, int rows)
+        {
+            float square = Paper.OliSquare(RefH), first = Paper.OliFirstBold(RefH), need = 2.5f * Math.Max(1, rows) * Paper.OliCell(RefH);
+            int n = (int)Math.Max(0, Math.Ceiling((y - first) / square - 1e-3));
+            while (first + n * square - need < -0.01f) n++;
+            return first + n * square;
+        }
+
+        /// <summary>The bold line down the page at or left of x, never left of the first one (by the red margin).</summary>
+        public float OliColumn(float x)
+        {
+            float square = Paper.OliSquare(RefH), first = Paper.OliFirstColumn(RefH);
+            return x <= first ? first : first + (float)Math.Floor((x - first) / square + 1e-3) * square;
+        }
+
+        /// <summary>
+        /// Where a click at 'at' puts the next line (its top left). On «Vở ô li»: on the bold line below the click, at the
+        /// bold line down the page left of it. Otherwise as before: the ruled line under the click (or just above it, lines off).
+        /// </summary>
+        public PointF SnapCaret(PointF at, string fontId, float px, int oliRows)
+        {
+            if (oliRows > 0 && OliTyping)
+            {
+                float size = OliPx(fontId, oliRows), baseLine = OliBaseline(at.Y, oliRows);
+                var p = new PointF(OliColumn(at.X), baseLine - TextRuns.Baseline(fontId, size));
+                placedBaseline = baseLine;
+                placedCaret = p;
+                return p;
+            }
+            return new PointF(at.X, TypeLines ? SnapToLine(at.Y, px) : at.Y - px * 0.6f);
+        }
+
+        /// <summary>
+        /// Shows the line being typed, with a blinking caret, at the sheet's caret. oliRows &gt; 0: on «Vở ô li» the
+        /// line takes that ô li size (px is not used) and keeps to the lines of the page.
+        /// </summary>
+        public void ShowTyping(string text, string fontId, float px, int oliRows = 0)
         {
             if (typing == null) typing = new TextMark { ShowCaret = true, Start = Clock.Now };
             else Touch(typing.Bounds);
+            typingRows = oliRows;
+            bool oli = oliRows > 0 && OliTyping;
+            var at = Caret;
+            if (oli)
+            {
+                px = OliPx(fontId, oliRows);
+                // the line it was put on (another font or size keeps it), else the line under the caret's letters
+                float wanted = !float.IsNaN(placedBaseline) && at == placedCaret ? placedBaseline : at.Y + TextRuns.Baseline(fontId, px);
+                float baseLine = OliBaseline(wanted - 0.5f, oliRows);
+                at = new PointF(OliColumn(at.X + 0.5f), baseLine - TextRuns.Baseline(fontId, px));
+                Caret = at;
+                placedBaseline = baseLine;
+                placedCaret = at;
+            }
             typing.Text = text ?? "";
             typing.FontId = fontId;
             typing.Px = px;
+            typing.LineStep = oli ? OliLineStep(oliRows) : 0;
             typing.Color = Ink;
-            typing.Pos = Caret;
+            typing.Pos = at;
             typing.Layout();
             Touch(typing.Bounds);
             Touch(typingFrame);
             typingFrame = LineFrame(typing);
             Touch(typingFrame);
-            float step = TypeLines ? typing.LineHeight : 0;
+            float step = TypeLines && !oli ? typing.LineHeight : 0;   // the page's own lines need no more
             if (step != guideStep) { guideStep = step; repaintAll = true; }
         }
 
@@ -1085,7 +1155,20 @@ namespace PhanTrang
             float pad = t.Px * 0.25f;
             float right = Math.Max(t.Bounds.Right - 12, t.Pos.X + W * 0.3f);
             right = Math.Min(right, W - 6);
-            return RectangleF.FromLTRB(Math.Max(2, t.Pos.X - pad), Math.Max(2, t.Pos.Y - t.Px * 0.12f), Math.Max(t.Pos.X + pad, right), Math.Min(H - 2, t.Pos.Y + t.LineHeight + t.Px * 0.05f));
+            // down to just under the letters' baseline, wherever the font puts it (Playwrite VN: 1.74 em down)
+            float bottom = Math.Max(t.Pos.Y + t.LineHeight + t.Px * 0.05f, t.Pos.Y + t.Baseline + t.Px * 0.3f);
+            return RectangleF.FromLTRB(Math.Max(2, t.Pos.X - pad), Math.Max(2, t.Pos.Y - t.Px * 0.12f), Math.Max(t.Pos.X + pad, right), Math.Min(H - 2, bottom));
+        }
+
+        /// <summary>The heights of the faint ruled lines drawn while typing (none on «Vở ô li»): on the baseline of the letters.</summary>
+        public List<float> GuideLines()
+        {
+            var list = new List<float>();
+            if (typing == null || guideStep <= 0) return list;
+            float y = GuideTop + typing.Baseline;
+            y -= guideStep * (float)Math.Floor(y / guideStep);
+            for (; y < H; y += guideStep) list.Add(y);
+            return list;
         }
 
         void PaintGuides(Graphics g, RectangleF area)
@@ -1094,7 +1177,7 @@ namespace PhanTrang
             float width = Math.Max(1f, H / 900f);
             if (guideStep > 0)
                 using (var line = new Pen(Color.FromArgb(60, typing.Color), width) { DashPattern = new[] { 6f, 5f } })
-                    for (float y = GuideTop + typing.Px * 1.18f - guideStep * (float)Math.Floor(GuideTop / guideStep); y < H; y += guideStep)
+                    foreach (float y in GuideLines())
                         if (y >= area.Top - 2 && y <= area.Bottom + 2) g.DrawLine(line, 0, y, W, y);
             if (typingFrame.Width > 0)
                 using (var box = new Pen(Color.FromArgb(170, Theme.Yellow), Math.Max(1.5f, width * 1.5f)) { DashPattern = new[] { 4f, 3f } })
@@ -1109,13 +1192,14 @@ namespace PhanTrang
             if (t.Text.Trim().Length > 0)
             {
                 double now = Clock.Now;
-                var line = new TextMark { Text = t.Text.TrimEnd(), FontId = t.FontId, Px = t.Px, Pos = t.Pos, Color = t.Color, Start = now, Done = now };
+                var line = new TextMark { Text = t.Text.TrimEnd(), FontId = t.FontId, Px = t.Px, Pos = t.Pos, Color = t.Color, Start = now, Done = now, LineStep = t.OwnLineStep };
                 line.Layout();
                 Current.Add(line);
                 Touch(line.Bounds);
             }
-            Caret = new PointF(t.Pos.X, t.Pos.Y + t.LineHeight);
-            ShowTyping("", t.FontId, t.Px);
+            Caret = new PointF(t.Pos.X, t.Pos.Y + t.LineStep);
+            if (!float.IsNaN(placedBaseline) && t.Pos == placedCaret) { placedBaseline += t.LineStep; placedCaret = Caret; }
+            ShowTyping("", t.FontId, t.Px, typingRows);
         }
 
         /// <summary>Takes back the last typed line on this sheet ("Xoá dòng cuối") and puts the caret where it was.</summary>
@@ -1126,7 +1210,9 @@ namespace PhanTrang
             Current.Remove(new Mark[] { last });
             Touch(last.Bounds);
             Caret = last.Pos;
-            if (typing != null) ShowTyping(typing.Text, typing.FontId, typing.Px);
+            placedCaret = last.Pos;
+            placedBaseline = last.Pos.Y + last.Baseline;   // its line, whatever font the next one is in
+            if (typing != null) ShowTyping(typing.Text, typing.FontId, typing.Px, typingRows);
         }
 
         // ---- frames ----

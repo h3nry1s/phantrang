@@ -355,6 +355,15 @@ namespace PhanTrang
 
         public float LineHeight { get { return Px * 1.3f; } }
 
+        float lineStep;
+        /// <summary>How far Enter moves down: one <see cref="LineHeight"/>, or the ô li step on «Vở ô li» (YC-052).</summary>
+        public float LineStep { get { return lineStep > 0 ? lineStep : LineHeight; } set { lineStep = value; } }
+        /// <summary>The line's own step, 0 when it follows <see cref="LineHeight"/>.</summary>
+        public float OwnLineStep { get { return lineStep; } }
+
+        /// <summary>How far below <see cref="Pos"/> the letters stand (their baseline).</summary>
+        public float Baseline { get { return TextRuns.Baseline(FontId, Px); } }
+
         /// <summary>Rebuilds the outline and bounds. Call after changing the text, font, size or position.</summary>
         public void Layout()
         {
@@ -380,7 +389,7 @@ namespace PhanTrang
             bool blinkOn = ((long)(now * 2) & 1) == 0;
             if (ShowCaret && blinkOn)
                 using (var caret = new SolidBrush(Theme.Yellow))
-                    g.FillRectangle(caret, Pos.X + advance + Px * 0.08f, Pos.Y + Px * 0.12f, Math.Max(2.5f, Px * 0.06f), Px * 1.05f);
+                    g.FillRectangle(caret, Pos.X + advance + Px * 0.08f, Pos.Y + Baseline - Px * 0.93f, Math.Max(2.5f, Px * 0.06f), Px * 1.05f);   // on the letters, in any font
         }
 
         public override bool Hit(PointF p, float r) { return RectangleF.Inflate(Bounds, r, r).Contains(p); }
@@ -388,6 +397,7 @@ namespace PhanTrang
         public override void Rescale(float k, PointF shift)
         {
             Px *= k;
+            lineStep *= k;
             Pos = Geo.Map(Pos, k, shift);
             Layout();
         }
@@ -411,6 +421,9 @@ namespace PhanTrang
 
         static float Ascent(FontFamily f, FontStyle s, float px) { return px * f.GetCellAscent(s) / f.GetEmHeight(s); }
 
+        /// <summary>How far below the top of a line the letters of this font stand (GDI+ puts the baseline one cell ascent down).</summary>
+        public static float Baseline(string fontId, float px) { var f = Fonts.Family(fontId); return Ascent(f, Fonts.StyleFor(f), px); }
+
         /// <summary>-1 = main font, otherwise index into Fonts.Fallbacks.</summary>
         static int Pick(FontFamily main, char c, int prev)
         {
@@ -423,7 +436,7 @@ namespace PhanTrang
 
         public static GraphicsPath Build(string text, string fontId, float px, PointF pos, out float width)
         {
-            var path = new GraphicsPath();
+            var path = new GraphicsPath(FillMode.Winding);   // joined letters (Playwrite VN) overlap: the overlap stays filled
             width = 0;
             if (string.IsNullOrEmpty(text)) return path;
             var main = Fonts.Family(fontId);
